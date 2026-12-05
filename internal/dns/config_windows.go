@@ -234,8 +234,16 @@ func ConfigureSystemDNSWithHosts(suffix string, listenIP string, port int, entri
 	wildcardReady := nrptReady && VerifySystemDNSResolution(ns)
 	hostsReady := len(cleanEntries) > 0 && AreManagedHostsConfigured(cleanEntries)
 
+	hasExternalHosts := false
+	for _, e := range cleanEntries {
+		if !strings.HasSuffix(e.Domain, ns) && !strings.HasSuffix(e.Domain, ".beagle") {
+			hasExternalHosts = true
+			break
+		}
+	}
+
 	if !forcePrompt {
-		if wildcardReady {
+		if wildcardReady && (!hasExternalHosts || hostsReady) {
 			log.Printf("[DNS] Windows NRPT 与系统动态解析已就绪: %s -> %s:53", ns, ip)
 			return nil
 		}
