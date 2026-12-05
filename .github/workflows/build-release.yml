@@ -157,7 +157,7 @@ jobs:
         env:
           RELEASE_PACKAGE_ONLY: "true"
           BUILD_VERSION: ${{ needs.read-version.outputs.BUILD_VERSION }}
-          ARTIFACT_BASE_URL: https://cache.ali.wodcloud.com/vscode/awecloud-signaling
+          ARTIFACT_BASE_URL: https://cache.verdantflare.ai/vscode/awecloud-signaling
         run: bash ./scripts/build.sh
 
       - name: Setup Go
@@ -179,6 +179,8 @@ jobs:
         run: |
           set -euo pipefail
           mc alias set aliyun --api=S3v4 "${S3_ENDPOINT_ALIYUN}" "${S3_ACCESS_KEY_ALIYUN}" "${S3_SECRET_KEY_ALIYUN}"
+          mc mb -p aliyun/vscode
+          mc anonymous set download aliyun/vscode
           mc mirror --overwrite build/publish/ aliyun/vscode/awecloud-signaling/
 
       - name: Publish summary
