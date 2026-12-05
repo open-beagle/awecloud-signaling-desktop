@@ -456,7 +456,7 @@ func (a *App) resolveDomain(domain string) (string, bool) {
 		return "", false
 	}
 
-	if result.DomainType != "ssh" && result.DomainType != "k8sapi" {
+	if result.DomainType != "ssh" && result.DomainType != "k8sapi" && result.DomainType != "https" {
 		log.Printf("[App] DNS 解析拒绝: 不支持的域名类型 %s", result.DomainType)
 		return "", false
 	}
@@ -470,9 +470,12 @@ func (a *App) resolveDomain(domain string) (string, bool) {
 
 	remoteAddr := fmt.Sprintf("%s:%d", result.AgentIP, result.TargetPort)
 	localPort := result.TargetPort
-	if result.DomainType == "ssh" {
+	switch result.DomainType {
+	case "ssh":
 		localPort = 22
-	} else {
+	case "https":
+		localPort = 443
+	default:
 		localPort = 6443
 	}
 	target := proxy.Target{

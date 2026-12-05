@@ -323,6 +323,32 @@ func (a *App) collectManagedDeviceHostEntries(fetchFresh bool) []dns.ManagedHost
 			})
 		}
 	}
+
+	// 纳入已授权的同域名 HTTPS P2P 加速域名（如 qnap.sc.verdantflare.ai）
+	if domainList, err := a.desktopClient.GetDomainList(); err == nil {
+		for _, item := range domainList {
+			if item == nil || item.Type != "https" {
+				continue
+			}
+			domain := normalizeDomain(item.Domain)
+			if domain == "" {
+				continue
+			}
+			a.tenantMutex.Lock()
+			if a.allowedAccountDomains == nil {
+				a.allowedAccountDomains = make(map[string]struct{})
+			}
+			a.allowedAccountDomains[domain] = struct{}{}
+			a.tenantMutex.Unlock()
+
+			if vipAddr, ok := a.resolveDomain(domain); ok && vipAddr != "" {
+				entries = append(entries, dns.ManagedHostEntry{
+					Domain: domain,
+					IP:     vipAddr,
+				})
+			}
+		}
+	}
 	return dns.SanitizeManagedHostEntries(entries)
 }
 
