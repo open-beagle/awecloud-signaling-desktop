@@ -59,10 +59,11 @@ type App struct {
 	tenantMutex           sync.Mutex
 	tenantOperationMutex  sync.Mutex
 	portPreferenceMutex   sync.RWMutex
-	activeTenantID        string
-	allowedAccountDomains map[string]struct{}
-	allowedTenantDomains  map[string]struct{}
-	tenantResources       []*client.ResourceInfo
+	activeTenantID         string
+	allowedAccountDomains  map[string]struct{}
+	allowedTenantDomains   map[string]struct{}
+	lastSyncedHTTPSDomains string
+	tenantResources        []*client.ResourceInfo
 	updateMutex           sync.Mutex
 	updateManifest        *launcher.PublicManifest
 	updateCheckedAt       time.Time
@@ -1913,16 +1914,76 @@ func (a *App) GetDomainList() ([]*DomainItem, error) {
 	a.allowedAccountDomains = accountDomainNames(domains)
 	a.tenantMutex.Unlock()
 
-	// 转换为前端格式
+	// 转换为前端格式，并收集已授权的 HTTPS 加速域名用于按需热同步
 	result := make([]*DomainItem, 0, len(domains))
+	httpsDomains := make([]string, 0)
+	httpsEntries := make([]dns.ManagedHostEntry, 0)
 	for _, d := range domains {
-		result = append(result, &DomainItem{
+		item := &DomainItem{
 			Domain:   d.Domain,
 			Type:     d.Type,
 			Status:   d.Status,
 			SSHUsers: d.SSHUsers,
 			Region:   d.Region,
-		})
+		}
+		if d.Type == "https" {
+			normDomain := normalizeDomain(d.Domain)
+			if normDomain != "" {
+				if idx := strings.IndexByte(normDomain, '.'); idx > 0 {
+					item.DisplayName = normDomain[:idx]
+				}
+				targetVIP := ""
+				if a.vipAllocator != nil {
+					if existingVIP, ok := a.vipAllocator.GetVIP(normDomain); ok {
+						targetVIP = existingVIP
+					}
+				}
+				if targetVIP == "" {
+					targetVIP = vip.DeterministicVIP(normDomain)
+				}
+				item.ResourceID = targetVIP
+				httpsDomains = append(httpsDomains, normDomain)
+				if targetVIP != "" {
+					httpsEntries = append(httpsEntries, dns.ManagedHostEntry{
+						Domain: normDomain,
+						IP:     targetVIP,
+					})
+				}
+			}
+		}
+		result = append(result, item)
+	}
+
+	if len(httpsDomains) > 0 && a.dnsServer != nil {
+		sort.Strings(httpsDomains)
+		fingerprint := strings.Join(httpsDomains, ",")
+		shouldSync := false
+		a.tenantMutex.Lock()
+		if fingerprint != a.lastSyncedHTTPSDomains {
+			a.lastSyncedHTTPSDomains = fingerprint
+			shouldSync = true
+		}
+		a.tenantMutex.Unlock()
+
+		if shouldSync {
+			domainsCopy := append([]string(nil), httpsDomains...)
+			entriesCopy := dns.SanitizeManagedHostEntries(httpsEntries)
+			go func() {
+				for _, domain := range domainsCopy {
+					if a.vipAllocator != nil {
+						if _, ok := a.vipAllocator.GetVIP(domain); ok {
+							continue
+						}
+					}
+					_, _ = a.resolveDomain(domain)
+				}
+				if len(entriesCopy) > 0 && !dns.AreManagedHostsConfigured(entriesCopy) {
+					if err := a.syncSystemDNSAndHosts(a.currentDomainSuffix(), true, false, false); err != nil {
+						log.Printf("[App] 热同步 HTTPS 加速域名 hosts 失败: %v", err)
+					}
+				}
+			}()
+		}
 	}
 
 	log.Printf("[App] Returning %d domains", len(result))

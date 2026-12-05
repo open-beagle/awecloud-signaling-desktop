@@ -4,8 +4,8 @@ import { GetDomainList } from '../../bindings/github.com/open-beagle/awecloud-si
 
 // 域名记录类型
 export interface DomainItem {
-  domain: string              // 域名（如 beagle-242.beijing.beagle）
-  type: string                // 类型：ssh / k8sapi / container_ssh / container_service
+  domain: string              // 域名（如 beagle-242.beijing.beagle 或 qnap.sc.verdantflare.ai）
+  type: string                // 类型：https / ssh / k8sapi / container_ssh / container_service
   status: string              // 状态：online / offline
   service_ports?: number[]
   ssh_users?: string[]        // SSH 用户列表（ssh 类型时）
@@ -21,6 +21,11 @@ export const useDomainsStore = defineStore('domains', () => {
   const loading = ref(false)
   const lastFetchedAt = ref('')
   let refreshPromise: Promise<void> | null = null
+
+  // 计算属性：Web HTTPS 加速域名列表
+  const webDomains = computed(() => {
+    return domains.value.filter(d => d.type === 'https')
+  })
 
   // 计算属性：SSH 域名列表（我的主机）
   // 按 domain 聚合，因为一个主机可能有多个用户
@@ -76,6 +81,7 @@ export const useDomainsStore = defineStore('domains', () => {
     domains,
     loading,
     lastFetchedAt,
+    webDomains,
     hostsDomains,
     k8sDomains,
     setDomains,

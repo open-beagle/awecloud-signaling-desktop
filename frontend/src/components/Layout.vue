@@ -129,6 +129,7 @@ import {
   Connection,
   Document,
   Iphone,
+  Link,
   Loading,
   Monitor,
   SwitchButton,
@@ -214,6 +215,7 @@ const handleBrowserDownload = async () => {
 }
 
 const accessNavigation = [
+  { path: '/web', label: 'Web', icon: markRaw(Link) },
   { path: '/hosts', label: 'SSH', icon: markRaw(Monitor) },
   { path: '/k8s', label: 'Kubernetes', icon: markRaw(Compass) },
   { path: '/services', label: 'Kubernetes SVC', icon: markRaw(Connection) },
