@@ -1951,6 +1951,10 @@ func (a *App) GetDomainList() ([]*DomainItem, error) {
 	if a.httpsRouter != nil && a.httpsRouter.ListenIP() != "" {
 		httpsListenIP = a.httpsRouter.ListenIP()
 	}
+	var peerLinks map[string]tailscale.PeerLinkInfo
+	if a.tsManager != nil {
+		peerLinks = a.tsManager.GetPeerLinkInfos()
+	}
 	for _, d := range domains {
 		item := &DomainItem{
 			Domain:   d.Domain,
@@ -1966,6 +1970,19 @@ func (a *App) GetDomainList() ([]*DomainItem, error) {
 					item.DisplayName = normDomain[:idx]
 				}
 				item.ResourceID = httpsListenIP
+				item.Region = "standby"
+				if a.httpsRouter != nil && len(peerLinks) > 0 {
+					if agentIP := a.httpsRouter.RouteRemoteHost(normDomain); agentIP != "" {
+						if link, ok := peerLinks[agentIP]; ok {
+							switch {
+							case link.IsDirect:
+								item.Region = "direct"
+							case link.Relay != "":
+								item.Region = "relay:" + link.Relay
+							}
+						}
+					}
+				}
 				httpsDomains = append(httpsDomains, normDomain)
 			}
 		}

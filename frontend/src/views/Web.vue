@@ -25,10 +25,19 @@
           <div class="secondary">{{ appUrl(row) }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="本地加速" min-width="180">
+      <el-table-column label="本地加速" min-width="150">
         <template #default="{ row }">
           <span v-if="row.resource_id" class="vip-chip">{{ row.resource_id }}:443</span>
           <span v-else class="secondary">待同步</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="通道模式" min-width="150">
+        <template #default="{ row }">
+          <span v-if="row.region === 'direct'" class="link-badge direct">P2P 直连</span>
+          <span v-else-if="row.region && row.region.startsWith('relay:')" class="link-badge relay">中继 · {{ row.region.slice(6) }}</span>
+          <el-tooltip v-else content="首次访问后将自动建立 P2P 直连或就近中继" placement="top">
+            <span class="link-badge standby">待建立</span>
+          </el-tooltip>
         </template>
       </el-table-column>
       <el-table-column label="状态" width="110">
@@ -141,5 +150,33 @@ async function copyUrl(domain: DomainItem) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.link-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 4px;
+  padding: 2px 8px;
+  line-height: 1.5;
+}
+
+.link-badge.direct {
+  color: #1f7a3e;
+  background: #edf9f0;
+  border: 1px solid #bce8c9;
+}
+
+.link-badge.relay {
+  color: #9a5b13;
+  background: #fff7e6;
+  border: 1px solid #f5d393;
+}
+
+.link-badge.standby {
+  color: #606266;
+  background: #f4f4f5;
+  border: 1px solid #e4e7ed;
 }
 </style>

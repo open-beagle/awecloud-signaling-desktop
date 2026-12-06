@@ -155,6 +155,21 @@ func (r *SNIRouter) RouteCount() int {
 	return len(r.routes)
 }
 
+// RouteRemoteHost 返回指定域名对应的远端 Agent IP（如 100.64.0.9），未注册时返回空。
+func (r *SNIRouter) RouteRemoteHost(domain string) string {
+	key := normalizeSNIDomain(domain)
+	r.mu.RLock()
+	remoteAddr := r.routes[key]
+	r.mu.RUnlock()
+	if remoteAddr == "" {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		return host
+	}
+	return remoteAddr
+}
+
 // Stop 关闭监听器并清理所有路由。
 func (r *SNIRouter) Stop() {
 	r.cancel()
