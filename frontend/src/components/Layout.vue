@@ -170,7 +170,10 @@ const formatCommitTime = (value: string) => {
   return Number.isNaN(date.getTime()) ? (value || '-') : date.toLocaleString([], { hour12: false })
 }
 
-const openUpdateDialog = () => updateModalRef.value?.show()
+const openUpdateDialog = () => {
+  updateModalRef.value?.show()
+  void checkDesktopUpdate()
+}
 
 const checkDesktopUpdate = async () => {
   if (updateStore.isChecking) return
@@ -189,9 +192,15 @@ const checkDesktopUpdate = async () => {
 
 const handleRequestUpdate = async () => {
   try {
+    updateStore.isHandingOff = true
+    await checkDesktopUpdate()
     const manifest = updateStore.manifest
     if (!manifest?.artifacts?.app) throw new Error('没有可用的 Desktop 更新制品')
-    updateStore.isHandingOff = true
+    if (!manifest.update?.available) {
+      updateStore.isHandingOff = false
+      ElMessage.info('当前已是最新版本')
+      return
+    }
     const accepted = await ApplyDesktopUpdate({
       schema_version: 1,
       request_id: crypto.randomUUID(),
