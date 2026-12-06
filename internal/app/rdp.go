@@ -324,32 +324,38 @@ func (a *App) collectManagedDeviceHostEntries(fetchFresh bool) []dns.ManagedHost
 		}
 	}
 
-	// 纳入已授权的同域名 HTTPS P2P 加速域名（如 qnap.sc.verdantflare.ai）
-	if domainList, err := a.desktopClient.GetDomainList(); err == nil {
-		for _, item := range domainList {
-			if item == nil || item.Type != "https" {
-				continue
-			}
-			domain := normalizeDomain(item.Domain)
-			if domain == "" {
-				continue
-			}
-			a.tenantMutex.Lock()
-			if a.allowedAccountDomains == nil {
-				a.allowedAccountDomains = make(map[string]struct{})
-			}
-			a.allowedAccountDomains[domain] = struct{}{}
-			a.tenantMutex.Unlock()
-
-			if vipAddr, ok := a.resolveDomain(domain); ok && vipAddr != "" {
-				entries = append(entries, dns.ManagedHostEntry{
-					Domain: domain,
-					IP:     vipAddr,
-				})
-			}
-		}
-	}
 	return dns.SanitizeManagedHostEntries(entries)
+}
+
+func (a *App) collectAcceleratedHTTPSDomains() []string {
+	if a.desktopClient == nil || !a.desktopClient.IsAuthenticated() {
+		return nil
+	}
+	domainList, err := a.desktopClient.GetDomainList()
+	if err != nil {
+		return nil
+	}
+	domains := make([]string, 0)
+	for _, item := range domainList {
+		if item == nil || item.Type != "https" {
+			continue
+		}
+		domain := normalizeDomain(item.Domain)
+		if domain == "" {
+			continue
+		}
+		a.tenantMutex.Lock()
+		if a.allowedAccountDomains == nil {
+			a.allowedAccountDomains = make(map[string]struct{})
+		}
+		a.allowedAccountDomains[domain] = struct{}{}
+		a.tenantMutex.Unlock()
+
+		// 预注册到本地单入口 SNI 路由，确保首次 DNS 查询即刻就绪
+		_, _ = a.resolveDomain(domain)
+		domains = append(domains, domain)
+	}
+	return dns.SanitizeAcceleratedDomains(domains)
 }
 
 func (a *App) syncSystemDNSAndHosts(suffix string, allowElevation bool, forcePrompt bool, fetchFresh bool) error {
@@ -360,7 +366,9 @@ func (a *App) syncSystemDNSAndHosts(suffix string, allowElevation bool, forcePro
 		suffix = a.currentDomainSuffix()
 	}
 	entries := a.collectManagedDeviceHostEntries(fetchFresh)
-	return dns.ConfigureSystemDNSWithHosts(suffix, a.dnsServer.ListenIP(), a.dnsServer.ListenPort(), entries, allowElevation, forcePrompt)
+	accelDomains := a.collectAcceleratedHTTPSDomains()
+	a.dnsServer.SetAcceleratedDomains(accelDomains)
+	return dns.ConfigureSystemDNSWithHostsAndDomains(suffix, a.dnsServer.ListenIP(), a.dnsServer.ListenPort(), entries, accelDomains, allowElevation, forcePrompt)
 }
 
 // GetDomainNamespaceStatus 获取当前动态品牌域名空间与本机系统 DNS 拦截就绪状态

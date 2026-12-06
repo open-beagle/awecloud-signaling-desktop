@@ -30,8 +30,18 @@ func EnsureProxifierSuffixBypass(_ string) (bool, error) {
 }
 
 // ConfigureSystemDNSWithHosts 默认平台转发至 ConfigureSystemDNSForSuffix
-func ConfigureSystemDNSWithHosts(suffix string, listenIP string, port int, _ []ManagedHostEntry, allowElevation bool, forcePrompt bool) error {
+func ConfigureSystemDNSWithHosts(suffix string, listenIP string, port int, entries []ManagedHostEntry, allowElevation bool, forcePrompt bool) error {
+	return ConfigureSystemDNSWithHostsAndDomains(suffix, listenIP, port, entries, nil, allowElevation, forcePrompt)
+}
+
+// ConfigureSystemDNSWithHostsAndDomains 默认平台转发至 ConfigureSystemDNSForSuffix
+func ConfigureSystemDNSWithHostsAndDomains(suffix string, listenIP string, port int, _ []ManagedHostEntry, _ []string, allowElevation bool, forcePrompt bool) error {
 	return ConfigureSystemDNSForSuffix(suffix, listenIP, port, allowElevation, forcePrompt)
+}
+
+// IsAcceleratedDomainsConfigured 默认平台返回 true
+func IsAcceleratedDomainsConfigured(_ []string, _ string) bool {
+	return true
 }
 
 // ConfigureSystemDNS 配置系统 DNS

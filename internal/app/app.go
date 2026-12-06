@@ -1974,6 +1974,7 @@ func (a *App) GetDomainList() ([]*DomainItem, error) {
 
 	if len(httpsDomains) > 0 && a.dnsServer != nil {
 		sort.Strings(httpsDomains)
+		a.dnsServer.SetAcceleratedDomains(httpsDomains)
 		fingerprint := strings.Join(httpsDomains, ",")
 		shouldSync := false
 		a.tenantMutex.Lock()
@@ -1986,19 +1987,12 @@ func (a *App) GetDomainList() ([]*DomainItem, error) {
 		if shouldSync {
 			domainsCopy := append([]string(nil), httpsDomains...)
 			go func() {
-				entries := make([]dns.ManagedHostEntry, 0, len(domainsCopy))
 				for _, domain := range domainsCopy {
-					if ip, ok := a.resolveDomain(domain); ok && ip != "" {
-						entries = append(entries, dns.ManagedHostEntry{
-							Domain: domain,
-							IP:     ip,
-						})
-					}
+					_, _ = a.resolveDomain(domain)
 				}
-				entries = dns.SanitizeManagedHostEntries(entries)
-				if len(entries) > 0 && !dns.AreManagedHostsConfigured(entries) {
+				if !dns.IsAcceleratedDomainsConfigured(domainsCopy, a.dnsServer.ListenIP()) {
 					if err := a.syncSystemDNSAndHosts(a.currentDomainSuffix(), true, false, false); err != nil {
-						log.Printf("[App] 热同步 HTTPS 加速域名 hosts 失败: %v", err)
+						log.Printf("[App] 热同步 HTTPS 加速域名系统 DNS 规则失败: %v", err)
 					}
 				}
 			}()

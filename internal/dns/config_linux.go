@@ -50,8 +50,42 @@ func EnsureProxifierSuffixBypass(_ string) (bool, error) {
 }
 
 // ConfigureSystemDNSWithHosts 配置 Linux 系统 DNS
-func ConfigureSystemDNSWithHosts(suffix string, listenIP string, port int, _ []ManagedHostEntry, allowElevation bool, forcePrompt bool) error {
-	return ConfigureSystemDNSForSuffix(suffix, listenIP, port, allowElevation, forcePrompt)
+func ConfigureSystemDNSWithHosts(suffix string, listenIP string, port int, entries []ManagedHostEntry, allowElevation bool, forcePrompt bool) error {
+	return ConfigureSystemDNSWithHostsAndDomains(suffix, listenIP, port, entries, nil, allowElevation, forcePrompt)
+}
+
+// ConfigureSystemDNSWithHostsAndDomains 配置 Linux systemd-resolved 后缀与公网加速域名分流
+func ConfigureSystemDNSWithHostsAndDomains(suffix string, listenIP string, port int, _ []ManagedHostEntry, acceleratedDomains []string, _ bool, _ bool) error {
+	label := strings.TrimPrefix(NormalizeManagedSuffix(suffix), ".")
+	if listenIP == "" {
+		listenIP = "127.0.0.2"
+	}
+	domains := []string{"~" + label}
+	if label != "beagle" {
+		domains = append(domains, "~beagle")
+	}
+	for _, d := range SanitizeAcceleratedDomains(acceleratedDomains) {
+		domains = append(domains, "~"+d)
+	}
+	if isSystemdResolvedRunning() {
+		confDir := "/etc/systemd/resolved.conf.d"
+		confFile := confDir + "/" + label + ".conf"
+		content := fmt.Sprintf("[Resolve]\nDNS=%s:%d\nDomains=%s\n", listenIP, port, strings.Join(domains, " "))
+		if err := os.MkdirAll(confDir, 0755); err == nil {
+			if err := os.WriteFile(confFile, []byte(content), 0644); err == nil {
+				_ = exec.Command("systemctl", "restart", "systemd-resolved").Run()
+				return nil
+			}
+		}
+		return configureResolvectl(port)
+	}
+	log.Printf("[DNS] systemd-resolved 未运行，请手动将 .%s 域名指向 %s:%d", label, listenIP, port)
+	return nil
+}
+
+// IsAcceleratedDomainsConfigured 检查 Linux systemd-resolved 是否已包含全部加速域名
+func IsAcceleratedDomainsConfigured(domains []string, _ string) bool {
+	return len(SanitizeAcceleratedDomains(domains)) == 0
 }
 
 // ConfigureSystemDNS 配置 Linux 系统 DNS，将 .beagle 域名指向本地 DNS 服务器

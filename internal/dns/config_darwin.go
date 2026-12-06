@@ -57,8 +57,57 @@ func EnsureProxifierSuffixBypass(_ string) (bool, error) {
 }
 
 // ConfigureSystemDNSWithHosts 配置系统 DNS（macOS 通过 /etc/resolver/<label> 原生支持按后缀端口分流）
-func ConfigureSystemDNSWithHosts(suffix string, listenIP string, port int, _ []ManagedHostEntry, allowElevation bool, forcePrompt bool) error {
-	return ConfigureSystemDNSForSuffix(suffix, listenIP, port, allowElevation, forcePrompt)
+func ConfigureSystemDNSWithHosts(suffix string, listenIP string, port int, entries []ManagedHostEntry, allowElevation bool, forcePrompt bool) error {
+	return ConfigureSystemDNSWithHostsAndDomains(suffix, listenIP, port, entries, nil, allowElevation, forcePrompt)
+}
+
+// ConfigureSystemDNSWithHostsAndDomains 一次性写入私有后缀与公网加速域名的 /etc/resolver/<name> 文件（不写 /etc/hosts）
+func ConfigureSystemDNSWithHostsAndDomains(suffix string, _ string, port int, _ []ManagedHostEntry, acceleratedDomains []string, allowElevation bool, _ bool) error {
+	label := strings.TrimPrefix(NormalizeManagedSuffix(suffix), ".")
+	targets := []string{label}
+	if label != resolverFile {
+		targets = append(targets, resolverFile)
+	}
+	targets = append(targets, SanitizeAcceleratedDomains(acceleratedDomains)...)
+
+	content := fmt.Sprintf("%snameserver 127.0.0.1\nport %d\n", resolverHeader, port)
+	missing := make([]string, 0, len(targets))
+	for _, name := range targets {
+		p := filepath.Join(resolverDir, name)
+		if existing, err := os.ReadFile(p); err == nil && string(existing) == content {
+			continue
+		}
+		missing = append(missing, p)
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	if !allowElevation {
+		return fmt.Errorf("macOS resolver 尚未配置完成 (%d 个待写入)", len(missing))
+	}
+
+	cmds := make([]string, 0, len(missing)+1)
+	cmds = append(cmds, fmt.Sprintf("mkdir -p %s", resolverDir))
+	for _, p := range missing {
+		cmds = append(cmds, fmt.Sprintf("printf '%%s' '%s' > %s", content, p))
+	}
+	if _, err := privilege.RunWithPrivilege(strings.Join(cmds, " && ")); err != nil {
+		return fmt.Errorf("写入 macOS resolver 失败（需要管理员权限）: %w", err)
+	}
+
+	log.Printf("[DNS] macOS DNS 配置已写入 %d 个 resolver 文件 (port=%d)", len(missing), port)
+	return nil
+}
+
+// IsAcceleratedDomainsConfigured 检查所有公网加速域名的 /etc/resolver 文件是否已就绪
+func IsAcceleratedDomainsConfigured(domains []string, _ string) bool {
+	for _, d := range SanitizeAcceleratedDomains(domains) {
+		data, err := os.ReadFile(filepath.Join(resolverDir, d))
+		if err != nil || !strings.Contains(string(data), "nameserver 127.0.0.1") {
+			return false
+		}
+	}
+	return true
 }
 
 // ConfigureSystemDNS 配置系统 DNS，将 .beagle 域名指向本地 DNS 服务器
@@ -91,30 +140,36 @@ func ConfigureSystemDNSForSuffix(suffix string, _ string, port int, allowElevati
 }
 
 // CleanupSystemDNS 清理系统 DNS 配置
-// 只删除带有 Signal Desktop 标记的文件
+// 扫描 /etc/resolver/*，只删除带有 Signal Desktop 标记的文件（含后缀与公网加速域名，退出后立即恢复公网解析）
 func CleanupSystemDNS() error {
-	resolverPath := filepath.Join(resolverDir, resolverFile)
-
-	// 先检查文件是否存在
-	data, err := os.ReadFile(resolverPath)
+	entries, err := os.ReadDir(resolverDir)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
-		// 可能没有读取权限，尝试直接删除
-	}
-
-	// 只删除带有我们标记的文件
-	if len(data) > 0 && string(data[:min(len(data), len(resolverHeader))]) != resolverHeader {
-		log.Printf("[DNS] %s 不是由 Signal Desktop 创建的，跳过删除", resolverPath)
 		return nil
 	}
 
-	// 通过 osascript 提权删除文件
-	if _, err := privilege.RunWithPrivilege(fmt.Sprintf("rm -f %s", resolverPath)); err != nil {
-		return fmt.Errorf("删除 %s 失败: %w", resolverPath, err)
+	toRemove := make([]string, 0)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		p := filepath.Join(resolverDir, entry.Name())
+		data, readErr := os.ReadFile(p)
+		if readErr == nil && strings.HasPrefix(string(data), resolverHeader) {
+			toRemove = append(toRemove, p)
+		}
+	}
+	if len(toRemove) == 0 {
+		return nil
 	}
 
-	log.Printf("[DNS] macOS DNS 配置已清理")
+	cmd := "rm -f " + strings.Join(toRemove, " ")
+	if _, err := privilege.RunWithPrivilege(cmd); err != nil {
+		return fmt.Errorf("删除 macOS resolver 文件失败: %w", err)
+	}
+
+	log.Printf("[DNS] macOS DNS 配置已清理 (%d 个文件)", len(toRemove))
 	return nil
 }

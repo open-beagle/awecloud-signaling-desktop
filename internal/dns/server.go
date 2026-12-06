@@ -26,8 +26,9 @@ type Server struct {
 	resolve     ResolveFunc
 	upstreamDNS string // 上游 DNS 地址（用于转发非受管内网域名）
 
-	suffixMu     sync.RWMutex
-	domainSuffix string
+	suffixMu           sync.RWMutex
+	domainSuffix       string
+	acceleratedDomains map[string]struct{}
 
 	stopCh chan struct{}
 	wg     sync.WaitGroup
@@ -67,6 +68,26 @@ func (s *Server) DomainSuffix() string {
 		return ".beagle"
 	}
 	return s.domainSuffix
+}
+
+// SetAcceleratedDomains 动态设置已授权的公网 HTTPS 加速域名集合（仅用于系统 DNS / NRPT 分流，不写 hosts）
+func (s *Server) SetAcceleratedDomains(domains []string) {
+	clean := SanitizeAcceleratedDomains(domains)
+	next := make(map[string]struct{}, len(clean))
+	for _, d := range clean {
+		next[d] = struct{}{}
+	}
+	s.suffixMu.Lock()
+	s.acceleratedDomains = next
+	s.suffixMu.Unlock()
+}
+
+func (s *Server) matchesAcceleratedDomain(domain string) bool {
+	lower := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+	s.suffixMu.RLock()
+	_, ok := s.acceleratedDomains[lower]
+	s.suffixMu.RUnlock()
+	return ok
 }
 
 func (s *Server) matchesManagedSuffix(domain string) bool {
@@ -238,6 +259,22 @@ func (s *Server) handleQuery(packet []byte, remoteAddr *net.UDPAddr) {
 		s.conn.WriteToUDP(resp, remoteAddr)
 		log.Printf("[DNS] 域名未注册: %s", domain)
 		return
+	}
+
+	// 已授权的公网 HTTPS 加速域名（通过系统 NRPT / /etc/resolver 分流至此，不污染 hosts）
+	if s.matchesAcceleratedDomain(domain) {
+		if qtype != 1 { // 拦截 AAAA/HTTPS 查询，避免浏览器走公网 IPv6 绕过本地 127.0.0.1:443
+			resp := buildDNSNoData(packet, questionEnd)
+			s.conn.WriteToUDP(resp, remoteAddr)
+			return
+		}
+		if targetIP, ok := s.resolve(domain); ok && targetIP != "" {
+			resp := buildDNSResponse(packet, questionEnd, targetIP)
+			s.conn.WriteToUDP(resp, remoteAddr)
+			log.Printf("[DNS] 公网加速解析: %s → %s", domain, targetIP)
+			return
+		}
+		// 解析失败（如权限撤销或未就绪）时无缝回退公网 DNS，不返回 NXDOMAIN
 	}
 
 	// 非受管域名，转发到上游 DNS

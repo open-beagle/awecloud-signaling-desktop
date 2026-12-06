@@ -148,3 +148,17 @@ func TestEnsureProxifierSuffixBypassIdempotentAndBackup(t *testing.T) {
 	require.Contains(t, script, "System32\\drivers\\etc\\hosts")
 	require.Contains(t, script, "Clear-DnsClientCache")
 }
+
+func TestAcceleratedDomainsNRPTWithFallbackAndNoHostsPollution(t *testing.T) {
+	script := buildNRPTAndHostsUpsertScriptWithDomains(
+		[]string{".verdantflare", ".beagle"},
+		"127.0.0.2",
+		[]ManagedHostEntry{{Domain: "work.mengk.verdantflare", IP: "127.1.10.20"}},
+		[]string{"studio.dev.verdantflare.ai", "qnap.sc.verdantflare.ai"},
+	)
+	require.Contains(t, script, "Add-DnsClientNrptRule -Namespace 'studio.dev.verdantflare.ai' -NameServers @('127.0.0.2','223.5.5.5','1.1.1.1')")
+	require.Contains(t, script, "Add-DnsClientNrptRule -Namespace 'qnap.sc.verdantflare.ai' -NameServers @('127.0.0.2','223.5.5.5','1.1.1.1')")
+	// 受管 hosts 块仅包含私有设备域名，绝不含公网加速域名
+	require.True(t, matchExactNRPTRuleEntry([]string{"studio.dev.verdantflare.ai"}, "127.0.0.2;223.5.5.5;1.1.1.1", "studio.dev.verdantflare.ai", "127.0.0.2", "223.5.5.5"))
+	require.False(t, matchExactNRPTRuleEntry([]string{"studio.dev.verdantflare.ai"}, "127.0.0.2", "studio.dev.verdantflare.ai", "127.0.0.2", "223.5.5.5"))
+}

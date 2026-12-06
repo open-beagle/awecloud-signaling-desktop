@@ -217,9 +217,145 @@ func ConfigureSystemDNSForSuffix(suffix string, listenIP string, port int, allow
 	return ConfigureSystemDNSWithHosts(suffix, listenIP, port, nil, allowElevation, forcePrompt)
 }
 
+var acceleratedFallbackDNSServers = []string{"223.5.5.5", "1.1.1.1"}
+
+// IsAcceleratedDomainsConfigured 检查所有公网加速域名是否均已写入带公网回退的 Windows NRPT 规则
+func IsAcceleratedDomainsConfigured(domains []string, listenIP string) bool {
+	clean := SanitizeAcceleratedDomains(domains)
+	if len(clean) == 0 {
+		return true
+	}
+	ip := normalizeLoopbackDNSIP(listenIP)
+	for _, d := range clean {
+		if !isExactNRPTConfiguredInRegistry(d, ip, acceleratedFallbackDNSServers[0]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isExactNRPTConfiguredInRegistry(exactDomain string, primaryIP string, fallbackIP string) bool {
+	wantDomain := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(exactDomain), "."))
+	wantPrimary := normalizeLoopbackDNSIP(primaryIP)
+	for _, basePath := range nrptRegistryPaths {
+		baseKey, err := registry.OpenKey(registry.LOCAL_MACHINE, basePath, registry.ENUMERATE_SUB_KEYS|registry.QUERY_VALUE)
+		if err != nil {
+			continue
+		}
+		subKeys, enumErr := baseKey.ReadSubKeyNames(-1)
+		_ = baseKey.Close()
+		if enumErr != nil {
+			continue
+		}
+		for _, sub := range subKeys {
+			ruleKey, openErr := registry.OpenKey(registry.LOCAL_MACHINE, basePath+`\`+sub, registry.QUERY_VALUE)
+			if openErr != nil {
+				continue
+			}
+			names, _, nameErr := ruleKey.GetStringsValue("Name")
+			if nameErr != nil {
+				if singleName, _, singleErr := ruleKey.GetStringValue("Name"); singleErr == nil && singleName != "" {
+					names = []string{singleName}
+				}
+			}
+			genericServers, _, srvErr := ruleKey.GetStringValue("GenericDNSServers")
+			if srvErr != nil {
+				if multiSrv, _, multiErr := ruleKey.GetStringsValue("GenericDNSServers"); multiErr == nil {
+					genericServers = strings.Join(multiSrv, ";")
+				}
+			}
+			_ = ruleKey.Close()
+
+			if matchExactNRPTRuleEntry(names, genericServers, wantDomain, wantPrimary, fallbackIP) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func matchExactNRPTRuleEntry(names []string, genericServers string, wantDomain string, wantPrimary string, wantFallback string) bool {
+	matchedDomain := false
+	for _, rawName := range names {
+		for _, token := range strings.FieldsFunc(rawName, func(r rune) bool {
+			return r == ';' || r == ',' || r == ' ' || r == '\t'
+		}) {
+			if strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(token), "."), wantDomain) {
+				matchedDomain = true
+				break
+			}
+		}
+		if matchedDomain {
+			break
+		}
+	}
+	if !matchedDomain {
+		return false
+	}
+	hasPrimary := false
+	hasFallback := wantFallback == ""
+	for _, srv := range strings.FieldsFunc(genericServers, func(r rune) bool {
+		return r == ';' || r == ',' || r == ' ' || r == '\t'
+	}) {
+		s := strings.TrimSpace(srv)
+		if strings.EqualFold(s, wantPrimary) {
+			hasPrimary = true
+		}
+		if wantFallback != "" && strings.EqualFold(s, wantFallback) {
+			hasFallback = true
+		}
+	}
+	return hasPrimary && hasFallback
+}
+
+// HasStaleManagedHostsDomains 检查系统 hosts 受管块中是否仍残留旧版写入的外部加速域名
+func HasStaleManagedHostsDomains(domains []string) bool {
+	clean := SanitizeAcceleratedDomains(domains)
+	if len(clean) == 0 {
+		return false
+	}
+	raw, err := os.ReadFile(windowsHostsFilePath())
+	if err != nil {
+		return false
+	}
+	inManaged := false
+	for _, line := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
+		tr := strings.TrimSpace(line)
+		if tr == ManagedHostsBeginMarker {
+			inManaged = true
+			continue
+		}
+		if tr == ManagedHostsEndMarker {
+			inManaged = false
+			continue
+		}
+		if !inManaged || tr == "" || strings.HasPrefix(tr, "#") {
+			continue
+		}
+		fields := strings.Fields(tr)
+		if len(fields) < 2 {
+			continue
+		}
+		for _, host := range fields[1:] {
+			lower := strings.ToLower(strings.TrimSuffix(host, "."))
+			for _, d := range clean {
+				if lower == d {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // ConfigureSystemDNSWithHosts 按需检测并持久化配置 Windows NRPT 规则与受管 etc\hosts 确定性 VIP 映射
 // 当通配系统解析或受管 hosts 已就绪时静默返回（零 UAC 弹窗）；缺失时通过单次 UAC 提权原子写入 NRPT 与受管 hosts 块
 func ConfigureSystemDNSWithHosts(suffix string, listenIP string, port int, entries []ManagedHostEntry, allowElevation bool, forcePrompt bool) error {
+	return ConfigureSystemDNSWithHostsAndDomains(suffix, listenIP, port, entries, nil, allowElevation, forcePrompt)
+}
+
+// ConfigureSystemDNSWithHostsAndDomains 同时配置私有后缀 NRPT、公网加速域名 NRPT（附公网回退 DNS，不写 hosts）及私有设备受管 hosts
+func ConfigureSystemDNSWithHostsAndDomains(suffix string, listenIP string, port int, entries []ManagedHostEntry, acceleratedDomains []string, allowElevation bool, forcePrompt bool) error {
 	if port != 53 {
 		log.Printf("[DNS] 警告: Windows NRPT 固定查询 UDP 53 端口（当前: %d）", port)
 	}
@@ -229,26 +365,21 @@ func ConfigureSystemDNSWithHosts(suffix string, listenIP string, port int, entri
 	ns := NormalizeManagedSuffix(suffix)
 	ip := normalizeLoopbackDNSIP(listenIP)
 	cleanEntries := SanitizeManagedHostEntries(entries)
+	cleanAccel := SanitizeAcceleratedDomains(acceleratedDomains)
 
 	nrptReady := IsSystemDNSConfigured(ns, ip)
 	wildcardReady := nrptReady && VerifySystemDNSResolution(ns)
 	hostsReady := len(cleanEntries) > 0 && AreManagedHostsConfigured(cleanEntries)
-
-	hasExternalHosts := false
-	for _, e := range cleanEntries {
-		if !strings.HasSuffix(e.Domain, ns) && !strings.HasSuffix(e.Domain, ".beagle") {
-			hasExternalHosts = true
-			break
-		}
-	}
+	accelReady := IsAcceleratedDomainsConfigured(cleanAccel, ip)
+	staleAccelInHosts := HasStaleManagedHostsDomains(cleanAccel)
 
 	if !forcePrompt {
-		if wildcardReady && (!hasExternalHosts || hostsReady) {
-			log.Printf("[DNS] Windows NRPT 与系统动态解析已就绪: %s -> %s:53", ns, ip)
+		if wildcardReady && accelReady && !staleAccelInHosts {
+			log.Printf("[DNS] Windows NRPT 与加速域名策略已就绪: %s -> %s:53 (accel=%d)", ns, ip, len(cleanAccel))
 			return nil
 		}
-		if nrptReady && (hostsReady || len(cleanEntries) == 0) {
-			log.Printf("[DNS] Windows NRPT 策略已就绪: %s -> %s:53 (hostsReady=%v)", ns, ip, hostsReady)
+		if nrptReady && (hostsReady || len(cleanEntries) == 0) && accelReady && !staleAccelInHosts {
+			log.Printf("[DNS] Windows NRPT 策略已就绪: %s -> %s:53 (hostsReady=%v, accel=%d)", ns, ip, hostsReady, len(cleanAccel))
 			return nil
 		}
 	}
@@ -261,13 +392,19 @@ func ConfigureSystemDNSWithHosts(suffix string, listenIP string, port int, entri
 	if ns != ".beagle" {
 		suffixes = append(suffixes, ".beagle")
 	}
-	script := buildNRPTAndHostsUpsertScript(suffixes, ip, cleanEntries)
+	script := buildNRPTAndHostsUpsertScriptWithDomains(suffixes, ip, cleanEntries, cleanAccel)
 
 	isFullyApplied := func() bool {
 		if !IsSystemDNSConfigured(ns, ip) {
 			return false
 		}
 		if len(cleanEntries) > 0 && !AreManagedHostsConfigured(cleanEntries) {
+			return false
+		}
+		if !IsAcceleratedDomainsConfigured(cleanAccel, ip) {
+			return false
+		}
+		if HasStaleManagedHostsDomains(cleanAccel) {
 			return false
 		}
 		return true
@@ -277,7 +414,7 @@ func ConfigureSystemDNSWithHosts(suffix string, listenIP string, port int, entri
 	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encodeCommandForPowerShell(script))
 	cmd.SysProcAttr = hiddenProcAttr
 	if _, err := cmd.CombinedOutput(); err == nil && isFullyApplied() {
-		log.Printf("[DNS] Windows NRPT 与受管 hosts 规则已直接写入: %s -> %s:53 (hosts=%d)", ns, ip, len(cleanEntries))
+		log.Printf("[DNS] Windows NRPT 与受管 hosts 规则已直接写入: %s -> %s:53 (hosts=%d, accel=%d)", ns, ip, len(cleanEntries), len(cleanAccel))
 		return nil
 	}
 
@@ -286,7 +423,7 @@ func ConfigureSystemDNSWithHosts(suffix string, listenIP string, port int, entri
 		return fmt.Errorf("系统域名解析规则 %s -> %s 尚未配置（需要管理员授权）", ns, ip)
 	}
 
-	promptKey := buildPromptDedupeKey(ns, ip, cleanEntries)
+	promptKey := buildPromptDedupeKeyWithDomains(ns, ip, cleanEntries, cleanAccel)
 	nrptPromptMu.Lock()
 	alreadyPrompted := nrptPromptedKeySet[promptKey]
 	if alreadyPrompted && !forcePrompt {
@@ -303,8 +440,18 @@ func ConfigureSystemDNSWithHosts(suffix string, listenIP string, port int, entri
 		return fmt.Errorf("提权完成后未检测到生效的系统域名解析规则 (%s -> %s)", ns, ip)
 	}
 
-	log.Printf("[DNS] Windows NRPT 与受管 hosts 持久化规则已通过一次性授权生效: %s -> %s:53 (hosts=%d)", ns, ip, len(cleanEntries))
+	log.Printf("[DNS] Windows NRPT 与加速域名策略已通过一次性授权生效: %s -> %s:53 (hosts=%d, accel=%d)", ns, ip, len(cleanEntries), len(cleanAccel))
 	return nil
+}
+
+func buildPromptDedupeKeyWithDomains(ns string, ip string, entries []ManagedHostEntry, accel []string) string {
+	var b strings.Builder
+	b.WriteString(buildPromptDedupeKey(ns, ip, entries))
+	for _, d := range accel {
+		b.WriteString("|accel=")
+		b.WriteString(d)
+	}
+	return b.String()
 }
 
 func buildPromptDedupeKey(ns string, ip string, entries []ManagedHostEntry) string {
@@ -341,7 +488,12 @@ func buildNRPTUpsertScript(suffixes []string, ip string) string {
 }
 
 func buildNRPTAndHostsUpsertScript(suffixes []string, ip string, entries []ManagedHostEntry) string {
+	return buildNRPTAndHostsUpsertScriptWithDomains(suffixes, ip, entries, nil)
+}
+
+func buildNRPTAndHostsUpsertScriptWithDomains(suffixes []string, ip string, entries []ManagedHostEntry, acceleratedDomains []string) string {
 	cleanEntries := SanitizeManagedHostEntries(entries)
+	cleanAccel := SanitizeAcceleratedDomains(acceleratedDomains)
 	var b strings.Builder
 	b.WriteString("$ProgressPreference = 'SilentlyContinue'\n")
 	for _, s := range suffixes {
@@ -349,14 +501,30 @@ func buildNRPTAndHostsUpsertScript(suffixes []string, ip string, entries []Manag
 		fmt.Fprintf(&b, "Get-DnsClientNrptRule -ErrorAction SilentlyContinue | Where-Object { $_.Namespace -contains '%s' -or $_.Namespace -eq '%s' } | Remove-DnsClientNrptRule -Force -ErrorAction SilentlyContinue\n", ns, ns)
 		fmt.Fprintf(&b, "Add-DnsClientNrptRule -Namespace '%s' -NameServers '%s' -ErrorAction Stop | Out-Null\n", ns, ip)
 	}
-	if len(cleanEntries) > 0 {
-		var block strings.Builder
-		block.WriteString(ManagedHostsBeginMarker + "\r\n")
-		for _, item := range cleanEntries {
-			block.WriteString(item.IP + "\t" + item.Domain + "\r\n")
+	if len(cleanAccel) > 0 {
+		servers := append([]string{ip}, acceleratedFallbackDNSServers...)
+		quoted := make([]string, 0, len(servers))
+		for _, srv := range servers {
+			quoted = append(quoted, "'"+srv+"'")
 		}
-		block.WriteString(ManagedHostsEndMarker + "\r\n")
-		blockB64 := base64.StdEncoding.EncodeToString([]byte(block.String()))
+		serverArray := "@(" + strings.Join(quoted, ",") + ")"
+		for _, d := range cleanAccel {
+			fmt.Fprintf(&b, "Get-DnsClientNrptRule -ErrorAction SilentlyContinue | Where-Object { $_.Namespace -contains '%s' -or $_.Namespace -eq '%s' } | Remove-DnsClientNrptRule -Force -ErrorAction SilentlyContinue\n", d, d)
+			fmt.Fprintf(&b, "Add-DnsClientNrptRule -Namespace '%s' -NameServers %s -ErrorAction Stop | Out-Null\n", d, serverArray)
+		}
+	}
+	// 当有私有设备 hosts 或需要清理旧版残留公网 hosts 时重写受管 hosts 块
+	if len(cleanEntries) > 0 || len(cleanAccel) > 0 {
+		var blockB64 string
+		if len(cleanEntries) > 0 {
+			var block strings.Builder
+			block.WriteString(ManagedHostsBeginMarker + "\r\n")
+			for _, item := range cleanEntries {
+				block.WriteString(item.IP + "\t" + item.Domain + "\r\n")
+			}
+			block.WriteString(ManagedHostsEndMarker + "\r\n")
+			blockB64 = base64.StdEncoding.EncodeToString([]byte(block.String()))
+		}
 
 		b.WriteString("$hostsPath = Join-Path $env:SystemRoot 'System32\\drivers\\etc\\hosts'\n")
 		b.WriteString("$existingHosts = ''\n")
@@ -375,10 +543,16 @@ func buildNRPTAndHostsUpsertScript(suffixes []string, ip string, entries []Manag
 		b.WriteString("while ($keptLines.Count -gt 0 -and [string]::IsNullOrWhiteSpace($keptLines[$keptLines.Count - 1])) {\n")
 		b.WriteString("    $keptLines.RemoveAt($keptLines.Count - 1)\n")
 		b.WriteString("}\n")
-		fmt.Fprintf(&b, "$managedBlock = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('%s'))\n", blockB64)
-		b.WriteString("$prefixText = ''\n")
-		b.WriteString("if ($keptLines.Count -gt 0) { $prefixText = ($keptLines -join \"`r`n\") + \"`r`n`r`n\" }\n")
-		b.WriteString("[System.IO.File]::WriteAllText($hostsPath, ($prefixText + $managedBlock), (New-Object System.Text.UTF8Encoding($false)))\n")
+		if blockB64 != "" {
+			fmt.Fprintf(&b, "$managedBlock = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('%s'))\n", blockB64)
+			b.WriteString("$prefixText = ''\n")
+			b.WriteString("if ($keptLines.Count -gt 0) { $prefixText = ($keptLines -join \"`r`n\") + \"`r`n`r`n\" }\n")
+			b.WriteString("[System.IO.File]::WriteAllText($hostsPath, ($prefixText + $managedBlock), (New-Object System.Text.UTF8Encoding($false)))\n")
+		} else {
+			b.WriteString("$finalText = ''\n")
+			b.WriteString("if ($keptLines.Count -gt 0) { $finalText = ($keptLines -join \"`r`n\") + \"`r`n\" }\n")
+			b.WriteString("[System.IO.File]::WriteAllText($hostsPath, $finalText, (New-Object System.Text.UTF8Encoding($false)))\n")
+		}
 	}
 	b.WriteString("Clear-DnsClientCache -ErrorAction SilentlyContinue\n")
 	return b.String()

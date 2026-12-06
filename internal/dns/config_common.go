@@ -96,6 +96,28 @@ func SanitizeManagedHostEntries(entries []ManagedHostEntry) []ManagedHostEntry {
 	return out
 }
 
+// SanitizeAcceleratedDomains 规范化、去重并排序需要由系统 DNS / NRPT 接管的外部加速域名
+func SanitizeAcceleratedDomains(domains []string) []string {
+	if len(domains) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(domains))
+	out := make([]string, 0, len(domains))
+	for _, raw := range domains {
+		d := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+		if d == "" || len(d) > 253 || !strings.Contains(d, ".") || !managedFQDNRegexp.MatchString(d) {
+			continue
+		}
+		if _, exists := seen[d]; exists {
+			continue
+		}
+		seen[d] = struct{}{}
+		out = append(out, d)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // UpsertManagedHostsBlock 在系统 hosts 文本中幂等替换或插入 Beagle Signal 受管确定性域名映射块
 func UpsertManagedHostsBlock(existing string, entries []ManagedHostEntry) (string, bool) {
 	clean := SanitizeManagedHostEntries(entries)
