@@ -1977,7 +1977,7 @@ func (a *App) GetDomainList() ([]*DomainItem, error) {
 							switch {
 							case link.IsDirect:
 								item.Region = "direct"
-							case link.Relay != "":
+							case link.Active && link.Relay != "":
 								item.Region = "relay:" + link.Relay
 							}
 						}
