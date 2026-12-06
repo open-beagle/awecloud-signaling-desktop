@@ -48,6 +48,7 @@ type App struct {
 	vipAllocator      *vip.Allocator
 	networkCfg        *vip.NetworkConfig // VIP 网络配置（macOS loopback alias 管理）
 	proxyManager      *proxy.Manager
+	httpsRouter       *proxy.SNIRouter       // 单入口本地 HTTPS TLS SNI 无解密透传路由器
 	svcProxyMgr       *proxy.SVCProxyManager // K8S Service gRPC 代理管理器
 	containerRoutes   *containerroute.Manager
 	serviceRoutes     *serviceroute.Manager
@@ -169,6 +170,12 @@ func (a *App) cleanupZTNA() {
 	if a.proxyManager != nil {
 		a.proxyManager.StopAll()
 		a.proxyManager = nil
+	}
+
+	// 停止单入口 HTTPS SNI 透传路由器
+	if a.httpsRouter != nil {
+		a.httpsRouter.Stop()
+		a.httpsRouter = nil
 	}
 
 	// 停止所有 SVCProxy 代理
@@ -380,6 +387,12 @@ func (a *App) initializeZTNA() error {
 
 	// 2. 创建本地代理管理器（使用 tsnet Dial）
 	a.proxyManager = proxy.NewManager(a.tsManager.Dial)
+	a.httpsRouter = proxy.NewSNIRouter(a.tsManager.Dial, func(ip string) error {
+		if a.networkCfg == nil {
+			return nil
+		}
+		return a.networkCfg.AddAlias(ip)
+	})
 	a.containerRoutes = containerroute.NewManager(a.vipAllocator, a.proxyManager)
 
 	// 2.5 创建 K8S Service gRPC 代理管理器
@@ -440,6 +453,11 @@ func (a *App) resolveDomain(domain string) (string, bool) {
 	if a.vipAllocator == nil {
 		return "", false
 	}
+	if a.httpsRouter != nil && a.httpsRouter.HasRoute(domain) {
+		if listenIP := a.httpsRouter.ListenIP(); listenIP != "" {
+			return listenIP, true
+		}
+	}
 	// 先检查是否已有 VIP 映射
 	if existingVIP, ok := a.vipAllocator.GetVIP(domain); ok {
 		return existingVIP, true
@@ -462,20 +480,32 @@ func (a *App) resolveDomain(domain string) (string, bool) {
 		return "", false
 	}
 
-	// 分配 VIP
+	remoteAddr := fmt.Sprintf("%s:%d", result.AgentIP, result.TargetPort)
+
+	// HTTPS 加速域名走单入口（127.0.0.1:443 优先，冲突回退 127.1.0.44:443）+ 本地 TLS SNI 无解密透传
+	if result.DomainType == "https" && a.httpsRouter != nil {
+		listenIP, err := a.httpsRouter.EnsureStarted()
+		if err != nil {
+			log.Printf("[App] 单入口 HTTPS SNI 透传启动失败 (%s → %s): %v", domain, remoteAddr, err)
+			return "", false
+		}
+		a.httpsRouter.SetRoute(domain, remoteAddr)
+		log.Printf("[App] HTTPS SNI 路由已注册: %s:%d → %s (domain=%s)",
+			listenIP, proxy.HTTPSListenPort, remoteAddr, domain)
+		return listenIP, true
+	}
+
+	// 分配 VIP（SSH / K8S API 保持每域名独立 VIP）
 	vipAddr, err := a.vipAllocator.Allocate(domain)
 	if err != nil {
 		log.Printf("[App] VIP 分配失败 (%s): %v", domain, err)
 		return "", false
 	}
 
-	remoteAddr := fmt.Sprintf("%s:%d", result.AgentIP, result.TargetPort)
 	localPort := result.TargetPort
 	switch result.DomainType {
 	case "ssh":
 		localPort = 22
-	case "https":
-		localPort = 443
 	default:
 		localPort = 6443
 	}
@@ -1917,7 +1947,10 @@ func (a *App) GetDomainList() ([]*DomainItem, error) {
 	// 转换为前端格式，并收集已授权的 HTTPS 加速域名用于按需热同步
 	result := make([]*DomainItem, 0, len(domains))
 	httpsDomains := make([]string, 0)
-	httpsEntries := make([]dns.ManagedHostEntry, 0)
+	httpsListenIP := proxy.DefaultHTTPSListenIP
+	if a.httpsRouter != nil && a.httpsRouter.ListenIP() != "" {
+		httpsListenIP = a.httpsRouter.ListenIP()
+	}
 	for _, d := range domains {
 		item := &DomainItem{
 			Domain:   d.Domain,
@@ -1932,23 +1965,8 @@ func (a *App) GetDomainList() ([]*DomainItem, error) {
 				if idx := strings.IndexByte(normDomain, '.'); idx > 0 {
 					item.DisplayName = normDomain[:idx]
 				}
-				targetVIP := ""
-				if a.vipAllocator != nil {
-					if existingVIP, ok := a.vipAllocator.GetVIP(normDomain); ok {
-						targetVIP = existingVIP
-					}
-				}
-				if targetVIP == "" {
-					targetVIP = vip.DeterministicVIP(normDomain)
-				}
-				item.ResourceID = targetVIP
+				item.ResourceID = httpsListenIP
 				httpsDomains = append(httpsDomains, normDomain)
-				if targetVIP != "" {
-					httpsEntries = append(httpsEntries, dns.ManagedHostEntry{
-						Domain: normDomain,
-						IP:     targetVIP,
-					})
-				}
 			}
 		}
 		result = append(result, item)
@@ -1967,17 +1985,18 @@ func (a *App) GetDomainList() ([]*DomainItem, error) {
 
 		if shouldSync {
 			domainsCopy := append([]string(nil), httpsDomains...)
-			entriesCopy := dns.SanitizeManagedHostEntries(httpsEntries)
 			go func() {
+				entries := make([]dns.ManagedHostEntry, 0, len(domainsCopy))
 				for _, domain := range domainsCopy {
-					if a.vipAllocator != nil {
-						if _, ok := a.vipAllocator.GetVIP(domain); ok {
-							continue
-						}
+					if ip, ok := a.resolveDomain(domain); ok && ip != "" {
+						entries = append(entries, dns.ManagedHostEntry{
+							Domain: domain,
+							IP:     ip,
+						})
 					}
-					_, _ = a.resolveDomain(domain)
 				}
-				if len(entriesCopy) > 0 && !dns.AreManagedHostsConfigured(entriesCopy) {
+				entries = dns.SanitizeManagedHostEntries(entries)
+				if len(entries) > 0 && !dns.AreManagedHostsConfigured(entries) {
 					if err := a.syncSystemDNSAndHosts(a.currentDomainSuffix(), true, false, false); err != nil {
 						log.Printf("[App] 热同步 HTTPS 加速域名 hosts 失败: %v", err)
 					}
