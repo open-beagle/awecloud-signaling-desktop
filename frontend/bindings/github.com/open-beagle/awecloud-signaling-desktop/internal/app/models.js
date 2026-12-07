@@ -891,6 +891,133 @@ export class LoginResultGRPC {
 }
 
 /**
+ * MacOSHTTPSBridgeStatus separates installed system-service state from the
+ * live local bridge/router probe. Neither is a P2P or browser-path verdict.
+ */
+export class MacOSHTTPSBridgeStatus {
+    /**
+     * Creates a new MacOSHTTPSBridgeStatus instance.
+     * @param {Partial<MacOSHTTPSBridgeStatus>} [$$source = {}] - The source object to create the MacOSHTTPSBridgeStatus.
+     */
+    constructor($$source = {}) {
+        if (!("supported" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["supported"] = false;
+        }
+        if (!("service_registered" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["service_registered"] = false;
+        }
+        if (!("local_bridge_ready" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["local_bridge_ready"] = false;
+        }
+        if (!("ready" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["ready"] = false;
+        }
+        if (!("reason" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["reason"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MacOSHTTPSBridgeStatus instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {MacOSHTTPSBridgeStatus}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MacOSHTTPSBridgeStatus(/** @type {Partial<MacOSHTTPSBridgeStatus>} */($$parsedSource));
+    }
+}
+
+/**
+ * MacOSWebDNSStatus reports only local system DNS routing for the currently
+ * synced, authorized HTTPS domains. It does not describe P2P or Agent health.
+ */
+export class MacOSWebDNSStatus {
+    /**
+     * Creates a new MacOSWebDNSStatus instance.
+     * @param {Partial<MacOSWebDNSStatus>} [$$source = {}] - The source object to create the MacOSWebDNSStatus.
+     */
+    constructor($$source = {}) {
+        if (!("supported" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["supported"] = false;
+        }
+        if (!("domain_count" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["domain_count"] = 0;
+        }
+        if (!("configured_domains" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["configured_domains"] = 0;
+        }
+        if (!("local_dns_ready" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["local_dns_ready"] = false;
+        }
+        if (!("ready" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["ready"] = false;
+        }
+        if (!("reason" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["reason"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MacOSWebDNSStatus instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {MacOSWebDNSStatus}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MacOSWebDNSStatus(/** @type {Partial<MacOSWebDNSStatus>} */($$parsedSource));
+    }
+}
+
+/**
  * PeerLinkState 远端设备隧道连接路径实时状态（P2P 直连或 DERP 中继）
  */
 export class PeerLinkState {

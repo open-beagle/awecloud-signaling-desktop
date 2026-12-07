@@ -140,7 +140,7 @@ func (a *App) initRDPRuntimeForClient(dc *client.DesktopClient) {
 		dc.SetDomainNamespaceCallback(func(domainSuffix string, userDomainLabel string) {
 			if a.dnsServer != nil && domainSuffix != "" {
 				a.dnsServer.SetDomainSuffix(domainSuffix)
-				_ = a.syncSystemDNSAndHosts(domainSuffix, true, false, false)
+				_ = a.syncSystemDNSAndHosts(domainSuffix, allowAutomaticDNSElevation(), false, false)
 			}
 			a.emitFrontendEvent("domain:updated", map[string]any{
 				"domain_suffix":     domainSuffix,

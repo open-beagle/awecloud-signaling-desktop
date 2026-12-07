@@ -6,6 +6,14 @@ SOURCE_DIR="${RELEASE_SOURCE_DIR:-${ROOT_DIR}/artifacts}"
 PUBLISH_DIR="${ROOT_DIR}/build/publish"
 VERSION="${BUILD_VERSION:?BUILD_VERSION is required}"
 BASE_URL="${ARTIFACT_BASE_URL:?ARTIFACT_BASE_URL is required}"
+
+# Mac's in-App update button uses the complete signed/notarized PKG. Keep
+# publishing closed until the coordinator handoff and restart are verified.
+if [ "${MACOS_PKG_UPDATE_READY:-false}" != "true" ]; then
+    echo "macOS PKG update, authorization and restart are not yet verified; refusing to publish Desktop release artifacts." >&2
+    exit 1
+fi
+
 COMMIT="$(git -C "${ROOT_DIR}" rev-parse HEAD)"
 PUBLISHED_AT="$(date -u -d "@$(git -C "${ROOT_DIR}" show -s --format=%ct HEAD)" +%Y-%m-%dT%H:%M:%SZ)"
 
@@ -13,9 +21,9 @@ specs=(
   "windows|amd64|app|binary|signal_desktop-${VERSION}-windows-amd64.exe"
   "windows|amd64|launcher|binary|beagle-signal.launcher-${VERSION}-windows-amd64.exe"
   "darwin|arm64|app|zip|signal_desktop-${VERSION}-darwin-arm64.zip"
-  "darwin|arm64|launcher|binary|beagle-signal.launcher-${VERSION}-darwin-arm64"
+  "darwin|arm64|installer|installer|signal_desktop-${VERSION}-darwin-arm64.pkg"
   "darwin|amd64|app|zip|signal_desktop-${VERSION}-darwin-amd64.zip"
-  "darwin|amd64|launcher|binary|beagle-signal.launcher-${VERSION}-darwin-amd64"
+  "darwin|amd64|installer|installer|signal_desktop-${VERSION}-darwin-amd64.pkg"
   "linux|amd64|app|binary|signal_desktop-${VERSION}-linux-amd64"
   "linux|amd64|launcher|binary|beagle-signal.launcher-${VERSION}-linux-amd64"
 )

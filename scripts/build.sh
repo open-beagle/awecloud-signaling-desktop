@@ -17,19 +17,24 @@ if [ "${RELEASE_PACKAGE_ONLY:-false}" = "true" ]; then
     exec bash "./scripts/package-release.sh"
 fi
 
-# 本地和 CI 打包统一从 .env 读取；.env.example 只作为字段模板。
-if [ ! -f ".env" ]; then
-    echo "Error: desktop/.env is required for packaging" >&2
-    exit 1
-fi
-set -a
-# shellcheck disable=SC1091
-. "./.env"
-set +a
-
-if [ -z "${SIGNALING_ADDRESS:-}" ]; then
-    echo "Error: SIGNALING_ADDRESS is required in desktop/.env" >&2
-    exit 1
+# 正式包仍从 .env 读取；本地测试总是复用已保存的 Desktop 控制面地址，
+# 即使工作树有 .env，也不向未公证的测试包注入正式发行地址。
+if [ "${LOCAL_TEST_BUILD:-false}" = "true" ]; then
+    BUILD_ADDRESS=""
+else
+    if [ ! -f ".env" ]; then
+        echo "Error: desktop/.env is required for packaging" >&2
+        exit 1
+    fi
+    set -a
+    # shellcheck disable=SC1091
+    . "./.env"
+    set +a
+    if [ -z "${SIGNALING_ADDRESS:-}" ]; then
+        echo "Error: SIGNALING_ADDRESS is required in desktop/.env" >&2
+        exit 1
+    fi
+    BUILD_ADDRESS="${SIGNALING_ADDRESS}"
 fi
 
 # 读取版本号
@@ -41,8 +46,43 @@ if [ -z "$BUILD_VERSION" ]; then
     fi
 fi
 
-BUILD_ADDRESS="${SIGNALING_ADDRESS}"
+# Keep macOS bundle versions numeric for Installer. The local test label remains
+# visible in the app's own compiled version and in a separate Info.plist key.
+MACOS_BUNDLE_VERSION="${BUILD_VERSION#v}"
+if [ "${LOCAL_TEST_BUILD:-false}" = "true" ]; then
+    MACOS_BUNDLE_VERSION="${MACOS_BUNDLE_VERSION%%-*}"
+fi
+if ! [[ "$MACOS_BUNDLE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "Error: macOS Bundle version must be numeric major.minor.patch" >&2
+    exit 1
+fi
+MACOS_MARKETING_VERSION="$MACOS_BUNDLE_VERSION"
+INTERNAL_DEV_BUILD=false
+if [ -n "${INTERNAL_BUILD_NUMBER:-}" ]; then
+    if [ "${LOCAL_TEST_BUILD:-false}" != "true" ] || [[ ! ",${PLATFORMS:-}," == *",darwin/"* ]] ||
+       [[ ! "$INTERNAL_BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]] || [ "$INTERNAL_BUILD_NUMBER" -le 5 ]; then
+        echo "Error: INTERNAL_BUILD_NUMBER requires local macOS build and integer > 5" >&2
+        exit 1
+    fi
+    MACOS_MARKETING_VERSION="1.0.5"
+    MACOS_BUNDLE_VERSION="1.0.${INTERNAL_BUILD_NUMBER}"
+    BUILD_VERSION="${MACOS_BUNDLE_VERSION}"
+    INTERNAL_DEV_BUILD=true
+fi
+
+MACOS_FORMAL_RELEASE=false
+if [ "${RELEASE_ARTIFACTS:-false}" = "true" ] && [ "${LOCAL_TEST_BUILD:-false}" != "true" ] && [[ ",${PLATFORMS:-}," == *",darwin/"* ]]; then
+    MACOS_FORMAL_RELEASE=true
+    if [ -z "${MACOS_APP_SIGNING_IDENTITY:-}" ]; then
+        echo "Error: macOS formal release requires MACOS_APP_SIGNING_IDENTITY" >&2
+        exit 1
+    fi
+fi
+
 GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
+    GIT_COMMIT="${GIT_COMMIT}-dirty"
+fi
 BUILD_NUMBER=$(git rev-list --count HEAD 2>/dev/null || echo "0")
 COMMIT_TIME=$(git show -s --format=%cI HEAD 2>/dev/null || echo "unknown")
 
@@ -58,7 +98,11 @@ echo -e "${GREEN}========================================${NC}"
 echo ""
 echo "Version:      ${BUILD_VERSION}"
 echo "Build Number: ${BUILD_NUMBER}"
-echo "Environment:  .env loaded"
+if [ "${LOCAL_TEST_BUILD:-false}" = "true" ] && [ -z "${BUILD_ADDRESS}" ]; then
+    echo "Environment:  local test (saved Desktop config; no release server injected)"
+else
+    echo "Environment:  .env loaded"
+fi
 echo "Git Commit:   ${GIT_COMMIT}"
 echo "Commit Time:  ${COMMIT_TIME}"
 echo "Platforms:    ${PLATFORMS}"
@@ -308,6 +352,7 @@ for PLATFORM in "${PLATFORM_ARRAY[@]}"; do
     LDFLAGS="${LDFLAGS} -X 'github.com/open-beagle/awecloud-signaling-desktop/internal/version.GitCommit=${GIT_COMMIT}'"
     LDFLAGS="${LDFLAGS} -X 'github.com/open-beagle/awecloud-signaling-desktop/internal/version.BuildTime=${COMMIT_TIME}'"
     LDFLAGS="${LDFLAGS} -X 'github.com/open-beagle/awecloud-signaling-desktop/internal/version.BuildNumber=${BUILD_NUMBER}'"
+    LDFLAGS="${LDFLAGS} -X 'github.com/open-beagle/awecloud-signaling-desktop/internal/version.InternalDevBuild=${INTERNAL_DEV_BUILD}'"
     if [ -n "${BUILD_ADDRESS}" ]; then
         LDFLAGS="${LDFLAGS} -X 'github.com/open-beagle/awecloud-signaling-desktop/internal/config.buildAddress=${BUILD_ADDRESS}'"
     fi
@@ -371,8 +416,10 @@ for PLATFORM in "${PLATFORM_ARRAY[@]}"; do
     <key>CFBundleIdentifier</key>
     <string>com.awecloud.signaling.desktop</string>
     <key>CFBundleVersion</key>
-    <string>${BUILD_VERSION}</string>
+    <string>${MACOS_BUNDLE_VERSION}</string>
     <key>CFBundleShortVersionString</key>
+    <string>${MACOS_MARKETING_VERSION}</string>
+    <key>SignalBuildLabel</key>
     <string>${BUILD_VERSION}</string>
     <key>CFBundleIconFile</key>
     <string>iconfile</string>
@@ -392,14 +439,40 @@ EOF
             elif [ -f "build/appicon.png" ]; then
                 cp "build/appicon.png" "${OUTPUT_DIR}/${APP_BUNDLE_NAME}/Contents/Resources/iconfile.png"
             fi
+
+            # Both local candidates and formal macOS releases must carry the
+            # version-matched helper used by the installer and repair action.
+            BRIDGE_RESOURCES="${OUTPUT_DIR}/${APP_BUNDLE_NAME}/Contents/Resources/https-bridge"
+            mkdir -p "${BRIDGE_RESOURCES}"
+            bash "./scripts/build-macos-https-bridge.sh" "${BRIDGE_RESOURCES}/com.open-beagle.signal-https-bridge" > /dev/null
+            if [ "$MACOS_FORMAL_RELEASE" = true ]; then
+                codesign --force --options runtime --timestamp --sign "$MACOS_APP_SIGNING_IDENTITY" "${BRIDGE_RESOURCES}/com.open-beagle.signal-https-bridge"
+            else
+                codesign --force --sign - "${BRIDGE_RESOURCES}/com.open-beagle.signal-https-bridge"
+            fi
+            cp "./packaging/macos/com.open-beagle.signal-https-bridge.plist" "${BRIDGE_RESOURCES}/com.open-beagle.signal-https-bridge.plist"
+            install -m 0755 "./packaging/macos/repair-https-bridge.sh" "${BRIDGE_RESOURCES}/repair-https-bridge.sh"
+
+            MAC_UPDATER="${OUTPUT_DIR}/${APP_BUNDLE_NAME}/Contents/Resources/signal-mac-updater"
+            go build -trimpath -ldflags "-w -s -X github.com/open-beagle/awecloud-signaling-desktop/internal/version.InternalDevBuild=${INTERNAL_DEV_BUILD}" -o "${MAC_UPDATER}" ./cmd/macupdater
+            if [ "$MACOS_FORMAL_RELEASE" = true ]; then
+                codesign --force --options runtime --timestamp --sign "$MACOS_APP_SIGNING_IDENTITY" "${MAC_UPDATER}"
+            else
+                codesign --force --sign - "${MAC_UPDATER}"
+            fi
             
             # 创建 PkgInfo 文件
             echo -n "APPL????" > "${OUTPUT_DIR}/${APP_BUNDLE_NAME}/Contents/PkgInfo"
             
-            # 创建 zip 压缩包
-            # 临时签名（Ad-hoc signing）以修复 Apple Silicon 上的应用损坏问题
-            echo -e "${YELLOW}Applying ad-hoc signature...${NC}"
-            codesign --force --deep --sign - "${OUTPUT_DIR}/${APP_BUNDLE_NAME}"
+            # Sign nested code first, then the enclosing App. Never silently
+            # downgrade a formal distribution to ad-hoc signing.
+            if [ "$MACOS_FORMAL_RELEASE" = true ]; then
+                codesign --force --options runtime --timestamp --sign "$MACOS_APP_SIGNING_IDENTITY" "${OUTPUT_DIR}/${APP_BUNDLE_NAME}"
+            else
+                echo -e "${YELLOW}Applying local ad-hoc signature...${NC}"
+                codesign --force --sign - "${OUTPUT_DIR}/${APP_BUNDLE_NAME}"
+            fi
+            codesign --verify --deep --strict "${OUTPUT_DIR}/${APP_BUNDLE_NAME}"
 
             # 使用 pushd/popd 替代 cd 来避免目录切换问题
             pushd "${OUTPUT_DIR}" > /dev/null

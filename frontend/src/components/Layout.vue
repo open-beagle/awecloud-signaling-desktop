@@ -110,6 +110,7 @@
           :target-commit-id="updateStore.manifest?.release.commit_id"
           :target-commit-time="updateStore.manifest?.release.published_at"
           :handing-off="updateStore.isHandingOff"
+          :installer-mode="isMacDesktop"
           @request-update="handleRequestUpdate"
           @browser-download="handleBrowserDownload"
         />
@@ -131,6 +132,7 @@ import {
   Iphone,
   Link,
   Loading,
+  Lock,
   Monitor,
   SwitchButton,
   User
@@ -158,6 +160,7 @@ const authStore = useAuthStore()
 const servicesStore = useServicesStore()
 const domainsStore = useDomainsStore()
 const updateStore = useUpdateStore()
+const isMacDesktop = navigator.userAgent.includes('Mac')
 const resourceCatalog = useResourceCatalog()
 const updateModalRef = ref<InstanceType<typeof UpdateModal> | null>(null)
 const displayVersion = computed(() => {
@@ -184,6 +187,7 @@ const checkDesktopUpdate = async () => {
     if (state) updateStore.applyCheck(state as any)
   } catch (error: any) {
     updateStore.checkError = error?.message || '检查更新失败'
+    updateStore.manifest = null
     console.error('Failed to check Desktop update:', error)
   } finally {
     updateStore.isChecking = false
@@ -194,8 +198,14 @@ const handleRequestUpdate = async () => {
   try {
     updateStore.isHandingOff = true
     await checkDesktopUpdate()
+    if (updateStore.checkError) throw new Error(updateStore.checkError)
     const manifest = updateStore.manifest
-    if (!manifest?.artifacts?.app) throw new Error('没有可用的 Desktop 更新制品')
+    const artifact = isMacDesktop
+      ? manifest?.artifacts?.installer
+      : manifest?.artifacts?.app
+    if (!artifact) throw new Error(isMacDesktop
+      ? '尚无可用的 Mac 完整安装包；当前 APP 不会退出'
+      : '没有可用的 Desktop 更新制品')
     if (!manifest.update?.available) {
       updateStore.isHandingOff = false
       ElMessage.info('当前已是最新版本')
@@ -207,10 +217,10 @@ const handleRequestUpdate = async () => {
       force: manifest.update.required,
       target_version: manifest.release.version,
       manifest: manifest,
-      artifact: manifest.artifacts.app
+      artifact
     })
-    if (!accepted?.accepted) throw new Error('Launcher 未接受更新任务')
-    ElMessage.success('Launcher 已接管，客户端正在退出')
+    if (!accepted?.accepted) throw new Error('更新协调程序未接受任务')
+    ElMessage.success(isMacDesktop ? '安装包已校验，正在打开 macOS 安装器' : 'Launcher 已接管，客户端正在退出')
   } catch (err: any) {
     updateStore.isHandingOff = false
     ElMessage.error(err.message || '更新请求失败')
@@ -218,7 +228,9 @@ const handleRequestUpdate = async () => {
 }
 
 const handleBrowserDownload = async () => {
-  const url = updateStore.manifest?.artifacts?.app?.download_url
+  const url = (isMacDesktop
+    ? updateStore.manifest?.artifacts?.installer
+    : updateStore.manifest?.artifacts?.app)?.download_url
   if (!url) return
   try { await OpenBrowser(url) } catch (err: any) { ElMessage.error(err?.message || '无法打开浏览器') }
 }
@@ -233,6 +245,7 @@ const accessNavigation = [
 
 const accountNavigation = [
   { path: '/devices', label: '我的设备', icon: markRaw(Iphone) },
+  { path: '/permissions', label: '系统权限', icon: markRaw(Lock) },
   { path: '/logs', label: '连接诊断', icon: markRaw(Document) }
 ]
 

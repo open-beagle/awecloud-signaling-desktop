@@ -1,0 +1,60 @@
+#!/bin/bash
+set -euo pipefail
+
+LABEL="com.open-beagle.signal-https-bridge"
+TARGET="/Library/PrivilegedHelperTools/$LABEL"
+PLIST="/Library/LaunchDaemons/$LABEL.plist"
+APP="/Applications/Signal Desktop.app"
+BRIDGE_RESOURCES="$APP/Contents/Resources/https-bridge"
+PRODUCT_DIR="/Library/Application Support/Signal Desktop"
+RECOVERY_DIR="$PRODUCT_DIR/Recovery"
+RECOVERY="$RECOVERY_DIR/restore-macos-local-installer-backup.sh"
+
+chown root:wheel "$TARGET" "$PLIST"
+chmod 0755 "$TARGET"
+chmod 0644 "$PLIST"
+for dir in "$APP" "$APP/Contents" "$APP/Contents/Resources" "$BRIDGE_RESOURCES"; do
+    if [ -L "$dir" ] || [ ! -d "$dir" ]; then
+        echo "Unexpected App bundle path during installation." >&2
+        exit 1
+    fi
+    chown root:wheel "$dir"
+    chmod 0755 "$dir"
+done
+for file in "$APP/Contents/MacOS/awecloud-signaling-desktop" "$APP/Contents/Resources/signal-mac-updater" "$BRIDGE_RESOURCES/$LABEL" "$BRIDGE_RESOURCES/$LABEL.plist" "$BRIDGE_RESOURCES/repair-https-bridge.sh"; do
+    if [ -L "$file" ] || [ ! -f "$file" ]; then
+        echo "Unexpected App resource path during installation." >&2
+        exit 1
+    fi
+    chown root:wheel "$file"
+done
+chmod 0755 "$APP/Contents/MacOS/awecloud-signaling-desktop" "$APP/Contents/Resources/signal-mac-updater" "$BRIDGE_RESOURCES/$LABEL" "$BRIDGE_RESOURCES/repair-https-bridge.sh"
+chmod 0644 "$BRIDGE_RESOURCES/$LABEL.plist"
+codesign --verify --deep --strict "$APP"
+install -d -o root -g wheel -m 0755 "$PRODUCT_DIR" "$RECOVERY_DIR"
+chown root:wheel "$RECOVERY"
+chmod 0755 "$RECOVERY"
+bash -n "$RECOVERY"
+codesign --verify --strict "$TARGET"
+plutil -lint "$PLIST"
+if launchctl print "system/$LABEL" >/dev/null 2>&1; then
+    launchctl bootout "system/$LABEL"
+fi
+# bootout returns before launchd has necessarily removed the old job and
+# released its socket. An immediate bootstrap can fail with EBUSY (reported
+# by launchctl as I/O error), leaving the package only partly installed.
+bootstrapped=false
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    if bootstrap_error="$(launchctl bootstrap system "$PLIST" 2>&1)"; then
+        bootstrapped=true
+        break
+    fi
+    if [ "$attempt" -eq 10 ]; then
+        echo "Could not register HTTPS bridge after 10 attempts: $bootstrap_error" >&2
+        exit 1
+    fi
+    sleep 0.5
+done
+[ "$bootstrapped" = true ]
+launchctl print "system/$LABEL" >/dev/null
+echo "Signal HTTPS helper installed; Desktop runs as an ordinary user."

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -31,9 +32,10 @@ import (
 
 // App struct
 type App struct {
-	mainApp    *application.App
-	mainWindow *application.WebviewWindow
-	appIcon    []byte
+	mainApp      *application.App
+	mainWindow   *application.WebviewWindow
+	appIcon      []byte
+	shutdownOnce sync.Once
 
 	desktopClient      *client.DesktopClient
 	tsManager          *tailscale.Manager
@@ -57,18 +59,18 @@ type App struct {
 	rdpInbound        *rdp.InboundGate
 	rdpOutbound       *rdp.OutboundManager
 
-	tenantMutex           sync.Mutex
-	tenantOperationMutex  sync.Mutex
-	portPreferenceMutex   sync.RWMutex
+	tenantMutex            sync.Mutex
+	tenantOperationMutex   sync.Mutex
+	portPreferenceMutex    sync.RWMutex
 	activeTenantID         string
 	allowedAccountDomains  map[string]struct{}
 	allowedTenantDomains   map[string]struct{}
 	lastSyncedHTTPSDomains string
 	tenantResources        []*client.ResourceInfo
-	updateMutex           sync.Mutex
-	updateManifest        *launcher.PublicManifest
-	updateCheckedAt       time.Time
-	updateExit            func()
+	updateMutex            sync.Mutex
+	updateManifest         *launcher.PublicManifest
+	updateCheckedAt        time.Time
+	updateExit             func()
 }
 
 // NewApp creates a new App application struct
@@ -81,6 +83,9 @@ func (a *App) SetRuntime(mainApp *application.App, mainWindow *application.Webvi
 	a.mainApp = mainApp
 	a.mainWindow = mainWindow
 	a.appIcon = appIcon
+	if mainApp != nil {
+		mainApp.OnShutdown(a.shutdown)
+	}
 }
 
 // Startup initializes the desktop service after the Wails runtime is ready.
@@ -140,6 +145,10 @@ func (a *App) setupSystemTray() {
 }
 
 func (a *App) shutdown() {
+	a.shutdownOnce.Do(a.shutdownRuntime)
+}
+
+func (a *App) shutdownRuntime() {
 	// 清理 ZTNA 网络栈与 RDP 运行态
 	a.stopRDPRuntime()
 	a.cleanupZTNA()
@@ -417,7 +426,7 @@ func (a *App) initializeZTNA() error {
 	}
 
 	// 4. 配置系统 DNS 与确定性受管 hosts（支持 Proxifier 自动旁路；通配系统解析或受管 hosts 已就绪时零弹窗）
-	if err := a.syncSystemDNSAndHosts(activeSuffix, true, false, true); err != nil {
+	if err := a.syncSystemDNSAndHosts(activeSuffix, allowAutomaticDNSElevation(), false, true); err != nil {
 		log.Printf("[App] Warning: 系统 DNS 配置暂未就绪: %v", err)
 		// 不返回错误，前端可一键触发启用或点击远程桌面时自动同步恢复
 	}
@@ -455,7 +464,9 @@ func (a *App) resolveDomain(domain string) (string, bool) {
 	}
 	if a.httpsRouter != nil && a.httpsRouter.HasRoute(domain) {
 		if listenIP := a.httpsRouter.ListenIP(); listenIP != "" {
-			return listenIP, true
+			if err := ensureHTTPSBrowserEntryReady(); err == nil {
+				return listenIP, true
+			}
 		}
 	}
 	// 先检查是否已有 VIP 映射
@@ -482,11 +493,15 @@ func (a *App) resolveDomain(domain string) (string, bool) {
 
 	remoteAddr := fmt.Sprintf("%s:%d", result.AgentIP, result.TargetPort)
 
-	// HTTPS 加速域名走单入口（127.0.0.1:443 优先，冲突回退 127.1.0.44:443）+ 本地 TLS SNI 无解密透传
+	// HTTPS 加速域名走本地 TLS SNI 无解密透传；macOS 的浏览器 443 入口由受控辅助服务提供。
 	if result.DomainType == "https" && a.httpsRouter != nil {
 		listenIP, err := a.httpsRouter.EnsureStarted()
 		if err != nil {
 			log.Printf("[App] 单入口 HTTPS SNI 透传启动失败 (%s → %s): %v", domain, remoteAddr, err)
+			return "", false
+		}
+		if err := ensureHTTPSBrowserEntryReady(); err != nil {
+			log.Printf("[App] HTTPS 浏览器入口未就绪 (%s): %v", domain, err)
 			return "", false
 		}
 		a.httpsRouter.SetRoute(domain, remoteAddr)
@@ -700,11 +715,13 @@ func (a *App) CheckDesktopUpdate() (*DesktopUpdateState, error) {
 	defer cancel()
 	updateServerAddress := launcher.ResolveUpdateServerAddress(config.GlobalConfig.ServerAddress)
 	manifest, err := launcher.FetchPublicManifest(ctx, updateServerAddress)
-	a.updateCheckedAt = time.Now().UTC()
 	if err != nil {
+		a.updateManifest = nil
+		a.updateCheckedAt = time.Time{}
 		log.Printf("[Updater] Desktop manifest check failed: %v", err)
 		return nil, err
 	}
+	a.updateCheckedAt = time.Now().UTC()
 	manifest.Update = launcher.EvaluateDesktopUpdate(appVersion.Version, appVersion.GitCommit, manifest)
 	a.updateManifest = manifest
 	log.Printf("[Updater] Desktop manifest checked: current=%s@%s target=%s@%s available=%v", appVersion.Version, appVersion.GitCommit, manifest.Release.Version, manifest.Release.CommitID, manifest.Update.Available)
@@ -715,6 +732,9 @@ func (a *App) CheckDesktopUpdate() (*DesktopUpdateState, error) {
 }
 
 func (a *App) ApplyDesktopUpdate(req *launcheripc.UpdateApplyRequest) (*launcheripc.UpdateAccepted, error) {
+	if runtime.GOOS == "darwin" {
+		return a.applyMacOSInstallerUpdate(req)
+	}
 	ipcClient, err := launcheripc.NewClientFromEnv()
 	if err != nil {
 		return nil, err
@@ -1947,8 +1967,8 @@ func (a *App) GetDomainList() ([]*DomainItem, error) {
 	// 转换为前端格式，并收集已授权的 HTTPS 加速域名用于按需热同步
 	result := make([]*DomainItem, 0, len(domains))
 	httpsDomains := make([]string, 0)
-	httpsListenIP := proxy.DefaultHTTPSListenIP
-	if a.httpsRouter != nil && a.httpsRouter.ListenIP() != "" {
+	httpsListenIP := ""
+	if a.httpsRouter != nil && a.httpsRouter.ListenIP() != "" && ensureHTTPSBrowserEntryReady() == nil {
 		httpsListenIP = a.httpsRouter.ListenIP()
 	}
 	var peerLinks map[string]tailscale.PeerLinkInfo
@@ -2008,7 +2028,7 @@ func (a *App) GetDomainList() ([]*DomainItem, error) {
 					_, _ = a.resolveDomain(domain)
 				}
 				if !dns.IsAcceleratedDomainsConfigured(domainsCopy, a.dnsServer.ListenIP()) {
-					if err := a.syncSystemDNSAndHosts(a.currentDomainSuffix(), true, false, false); err != nil {
+					if err := a.syncSystemDNSAndHosts(a.currentDomainSuffix(), allowAutomaticDNSElevation(), false, false); err != nil {
 						log.Printf("[App] 热同步 HTTPS 加速域名系统 DNS 规则失败: %v", err)
 					}
 				}

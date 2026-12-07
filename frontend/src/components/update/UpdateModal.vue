@@ -8,7 +8,7 @@
     :close-on-press-escape="!required && !handingOff"
     :show-close="!required && !handingOff"
   >
-    <p class="modal-subtitle">确认后由 Launcher 接管升级，当前客户端随后退出。</p>
+    <p class="modal-subtitle">{{ installerMode ? '先下载并校验安装包，然后退出旧版并打开 macOS 安装器。' : '确认后由 Launcher 接管升级，当前客户端随后退出。' }}</p>
 
     <div class="version-flow">
       <div class="version-block">
@@ -30,7 +30,7 @@
     <template v-if="handingOff">
       <div class="handoff">
         <el-icon class="is-loading"><Loading /></el-icon>
-        <div><strong>正在交给 Launcher</strong><p>Launcher 回复已接管后，Desktop 将立即清理连接并退出。</p></div>
+        <div><strong>{{ installerMode ? '正在准备完整安装包' : '正在交给 Launcher' }}</strong><p>{{ installerMode ? '校验完成后旧版退出；请在 macOS 安装器中完成授权。' : 'Launcher 回复已接管后，Desktop 将立即清理连接并退出。' }}</p></div>
       </div>
     </template>
     <template v-else>
@@ -38,7 +38,7 @@
         <h3>本次更新</h3>
         <p>{{ releaseNotes || '包含稳定性、安全性与使用体验改进。' }}</p>
       </section>
-      <div class="notice">Desktop 不下载更新，也不轮询 Launcher 进度。下载、校验、切换和失败恢复均由 Launcher 完成。</div>
+      <div class="notice">{{ installerMode ? 'macOS 安装器会请求系统管理员授权；取消安装时将尝试重开旧版。安装成功并验证后自动打开新版。' : 'Desktop 不下载更新，也不轮询 Launcher 进度。下载、校验、切换和失败恢复均由 Launcher 完成。' }}</div>
     </template>
 
     <template #footer>
@@ -65,6 +65,7 @@ const props = defineProps<{
   artifactSize?: number
   required?: boolean
   handingOff?: boolean
+  installerMode?: boolean
 }>()
 
 defineEmits(['request-update', 'browser-download'])

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/open-beagle/awecloud-signaling-desktop/internal/privilege"
 )
@@ -15,6 +16,10 @@ import (
 const resolverDir = "/etc/resolver"
 const resolverFile = "beagle"                        // 域名后缀
 const resolverHeader = "# Added by Signal Desktop\n" // 文件标记，用于清理时识别
+
+func macOSResolverContent(port int) string {
+	return fmt.Sprintf("%snameserver 127.0.0.1\nport %d\n", resolverHeader, port)
+}
 
 // RecommendedListenAddr 返回 macOS 平台推荐的 DNS 监听地址
 // macOS 默认只有 127.0.0.1 可用（127.0.0.2 需要手动添加 loopback alias）
@@ -70,7 +75,7 @@ func ConfigureSystemDNSWithHostsAndDomains(suffix string, _ string, port int, _ 
 	}
 	targets = append(targets, SanitizeAcceleratedDomains(acceleratedDomains)...)
 
-	content := fmt.Sprintf("%snameserver 127.0.0.1\nport %d\n", resolverHeader, port)
+	content := macOSResolverContent(port)
 	missing := make([]string, 0, len(targets))
 	for _, name := range targets {
 		p := filepath.Join(resolverDir, name)
@@ -110,6 +115,26 @@ func IsAcceleratedDomainsConfigured(domains []string, _ string) bool {
 	return true
 }
 
+// IsMacOSWebResolverConfigured strictly checks one exact HTTPS resolver
+// against the active local DNS port. This is read-only and never elevates.
+func IsMacOSWebResolverConfigured(domain string, port int) bool {
+	clean := SanitizeAcceleratedDomains([]string{domain})
+	if len(clean) != 1 || port <= 0 || port > 65535 {
+		return false
+	}
+	path := filepath.Join(resolverDir, clean[0])
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || owner.Uid != 0 {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	return err == nil && string(data) == macOSResolverContent(port)
+}
+
 // ConfigureSystemDNS 配置系统 DNS，将 .beagle 域名指向本地 DNS 服务器
 func ConfigureSystemDNS(port int) error {
 	return ConfigureSystemDNSForSuffix(".beagle", "127.0.0.1", port, true, false)
@@ -118,7 +143,7 @@ func ConfigureSystemDNS(port int) error {
 // ConfigureSystemDNSForSuffix 按动态品牌后缀写入 macOS /etc/resolver/<label>
 func ConfigureSystemDNSForSuffix(suffix string, _ string, port int, allowElevation bool, _ bool) error {
 	label := strings.TrimPrefix(NormalizeManagedSuffix(suffix), ".")
-	content := fmt.Sprintf("%snameserver 127.0.0.1\nport %d\n", resolverHeader, port)
+	content := macOSResolverContent(port)
 	resolverPath := filepath.Join(resolverDir, label)
 
 	if existing, err := os.ReadFile(resolverPath); err == nil && string(existing) == content {
@@ -147,12 +172,20 @@ func CleanupSystemDNS() error {
 		if os.IsNotExist(err) {
 			return nil
 		}
-		return nil
+		return fmt.Errorf("读取 macOS resolver 目录失败: %w", err)
 	}
 
 	toRemove := make([]string, 0)
 	for _, entry := range entries {
-		if entry.IsDir() {
+		if !safeManagedResolverName(entry.Name()) || entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		info, infoErr := entry.Info()
+		if infoErr != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		owner, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || owner.Uid != 0 {
 			continue
 		}
 		p := filepath.Join(resolverDir, entry.Name())
@@ -165,11 +198,23 @@ func CleanupSystemDNS() error {
 		return nil
 	}
 
-	cmd := "rm -f " + strings.Join(toRemove, " ")
+	quoted := make([]string, 0, len(toRemove))
+	for _, path := range toRemove {
+		quoted = append(quoted, quoteShellArg(path))
+	}
+	cmd := "rm -f " + strings.Join(quoted, " ")
 	if _, err := privilege.RunWithPrivilege(cmd); err != nil {
 		return fmt.Errorf("删除 macOS resolver 文件失败: %w", err)
 	}
 
 	log.Printf("[DNS] macOS DNS 配置已清理 (%d 个文件)", len(toRemove))
 	return nil
+}
+
+func safeManagedResolverName(name string) bool {
+	return managedSuffixLabelRegexp.MatchString(name) || managedFQDNRegexp.MatchString(name)
+}
+
+func quoteShellArg(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }

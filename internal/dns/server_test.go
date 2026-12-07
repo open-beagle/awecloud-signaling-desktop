@@ -3,11 +3,21 @@ package dns
 import (
 	"encoding/binary"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestAcceleratedDomainsReturnsSortedDefensiveCopy(t *testing.T) {
+	server := NewServer("127.0.0.1:0", nil)
+	server.SetAcceleratedDomains([]string{"B.example.com", "a.example.com", "a.example.com"})
+	got := server.AcceleratedDomains()
+	require.Equal(t, []string{"a.example.com", "b.example.com"}, got)
+	got[0] = "modified.example.com"
+	require.Equal(t, []string{"a.example.com", "b.example.com"}, server.AcceleratedDomains())
+}
 
 func buildTestDNSQuery(domain string, qtype uint16) []byte {
 	pkt := make([]byte, 12)
@@ -25,6 +35,61 @@ func buildTestDNSQuery(domain string, qtype uint16) []byte {
 	binary.BigEndian.PutUint16(tail[0:2], qtype)
 	binary.BigEndian.PutUint16(tail[2:4], 1) // IN
 	return append(pkt, tail...)
+}
+
+func TestAcceleratedDomainFallsBackForAllRecordTypesWhenEntryIsDown(t *testing.T) {
+	upstream, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1")})
+	require.NoError(t, err)
+	defer upstream.Close()
+	var forwarded atomic.Int32
+	go func() {
+		buf := make([]byte, 512)
+		for {
+			n, remote, err := upstream.ReadFromUDP(buf)
+			if err != nil {
+				return
+			}
+			forwarded.Add(1)
+			_, _, end, err := parseDNSQuestion(buf[:n])
+			if err == nil {
+				_, _ = upstream.WriteToUDP(buildDNSNoData(buf[:n], end), remote)
+			}
+		}
+	}()
+
+	var ready atomic.Bool
+	srv := NewServer("127.0.0.1:0", func(string) (string, bool) {
+		if ready.Load() {
+			return "127.0.0.1", true
+		}
+		return "", false
+	})
+	srv.upstreamDNS = upstream.LocalAddr().String()
+	srv.SetAcceleratedDomains([]string{"studio.example.com"})
+	require.NoError(t, srv.Start())
+	defer srv.Stop()
+	client, err := net.Dial("udp", srv.ListenAddr())
+	require.NoError(t, err)
+	defer client.Close()
+	query := func(qtype uint16) []byte {
+		t.Helper()
+		require.NoError(t, client.SetDeadline(time.Now().Add(time.Second)))
+		_, err := client.Write(buildTestDNSQuery("studio.example.com", qtype))
+		require.NoError(t, err)
+		buf := make([]byte, 512)
+		n, err := client.Read(buf)
+		require.NoError(t, err)
+		return buf[:n]
+	}
+	query(1)
+	query(28)
+	require.EqualValues(t, 2, forwarded.Load(), "A and AAAA must both use upstream when bridge is down")
+	ready.Store(true)
+	resp := query(1)
+	require.Equal(t, []byte{127, 0, 0, 1}, resp[len(resp)-4:])
+	resp = query(28)
+	require.Equal(t, uint16(0), binary.BigEndian.Uint16(resp[6:8]))
+	require.EqualValues(t, 2, forwarded.Load(), "ready bridge must suppress upstream A and AAAA")
 }
 
 func splitLabels(domain string) []string {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/open-beagle/awecloud-signaling-desktop/internal/client"
 	"github.com/open-beagle/awecloud-signaling-desktop/internal/dns"
@@ -49,8 +50,7 @@ func (s *mockDesktopGRPCServer) GetMyDevices(_ context.Context, req *pb.GetMyDev
 	defer s.mu.Unlock()
 	copied := make([]*pb.DeviceInfo, 0, len(s.devices))
 	for _, d := range s.devices {
-		clone := *d
-		copied = append(copied, &clone)
+		copied = append(copied, proto.Clone(d).(*pb.DeviceInfo))
 	}
 	return &pb.GetMyDevicesResponse{
 		Devices:         copied,
@@ -103,10 +103,9 @@ func (s *mockDesktopGRPCServer) UpdateDeviceRDPConfig(_ context.Context, req *pb
 		target.RdpAllowShare = req.RdpAllowShare
 	}
 
-	clone := *target
 	return &pb.UpdateDeviceRDPConfigResponse{
 		Success:         true,
-		Device:          &clone,
+		Device:          proto.Clone(target).(*pb.DeviceInfo),
 		DomainSuffix:    s.suffix,
 		UserDomainLabel: s.userLabel,
 	}, nil
@@ -194,7 +193,6 @@ func TestSelfVerify_L4_B2_AppDeviceDiscoveryDomainEditAndNamespaceTruth(t *testi
 		desktopClient: dc,
 		authResult:    authRes,
 		vipAllocator:  vip.NewAllocator(),
-		dnsServer:     dnsSrv,
 	}
 
 	// 1. 获取设备列表并验证确定性受管 hosts 条目计算
@@ -233,6 +231,8 @@ func TestSelfVerify_L4_B2_AppDeviceDiscoveryDomainEditAndNamespaceTruth(t *testi
 	require.Equal(t, vip.DeterministicVIP("work.alice.unregisteredtestbrand"), entries[1].IP)
 
 	// 5. 未在系统注册 .unregisteredtestbrand 时，SystemDNSReady 必须诚实返回 false（拒绝假绿标）
+	// 仅在只读状态检查阶段附加本地 DNS，避免设备更新用例写入真实系统 resolver。
+	appInst.dnsServer = dnsSrv
 	nsStatus := appInst.GetDomainNamespaceStatus()
 	require.Equal(t, ".unregisteredtestbrand", nsStatus.DomainSuffix)
 	require.Equal(t, "alice", nsStatus.UserDomainLabel)

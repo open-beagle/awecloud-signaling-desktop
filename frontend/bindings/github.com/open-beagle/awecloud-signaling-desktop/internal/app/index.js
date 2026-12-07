@@ -21,6 +21,8 @@ export {
     KubeconfigTarget,
     KubeconfigTargetResult,
     LoginResultGRPC,
+    MacOSHTTPSBridgeStatus,
+    MacOSWebDNSStatus,
     PeerLinkState,
     ProxyStatusInfo,
     ResourceTenantInfo,

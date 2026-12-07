@@ -9,7 +9,77 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/open-beagle/awecloud-signaling-desktop/internal/httpsbridge"
 )
+
+func TestSNIRouterHealthProbe(t *testing.T) {
+	router := NewSNIRouter(nil, nil)
+	router.port = 0
+	_, err := router.EnsureStarted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer router.Stop()
+	conn, err := net.Dial("tcp", router.ListenAddr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(time.Second))
+	_, err = io.WriteString(conn, httpsbridge.RouterProbeRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := make([]byte, len(httpsbridge.RouterProbeReply))
+	if _, err := io.ReadFull(conn, reply); err != nil || string(reply) != httpsbridge.RouterProbeReply {
+		t.Fatalf("router health probe reply %q: %v", reply, err)
+	}
+}
+
+func TestHTTPSBridgeToSNIRouterPreservesTLS(t *testing.T) {
+	backend := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "via-bridge")
+	}))
+	defer backend.Close()
+	router := NewSNIRouter(func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}, nil)
+	router.port = 0
+	_, err := router.EnsureStarted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer router.Stop()
+	router.SetRoute("studio.example.com", strings.TrimPrefix(backend.URL, "https://"))
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- httpsbridge.Serve(ctx, listener, router.ListenAddr()) }()
+	defer func() { cancel(); <-done }()
+	bridgeAddr := listener.Addr().String()
+	transport := &http.Transport{
+		TLSClientConfig: &tls.Config{ServerName: "studio.example.com", InsecureSkipVerify: true}, // httptest cert
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, bridgeAddr)
+		},
+	}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 3 * time.Second}
+	resp, err := client.Get("https://studio.example.com/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || string(body) != "via-bridge" {
+		t.Fatalf("bridge response %q: %v", body, err)
+	}
+}
 
 func TestSNIRouterRoutesMultipleDomainsOverSinglePort(t *testing.T) {
 	// 两个独立的远端 TLS 后端，验证不解密透传且按 SNI 精确分流
@@ -97,6 +167,7 @@ func TestSNIRouterFallbackWhenPrimaryBusy(t *testing.T) {
 		return nil
 	})
 	router.port = busyPort
+	router.fallbackIP = FallbackHTTPSListenIP
 
 	ip, err := router.EnsureStarted()
 	if err != nil {

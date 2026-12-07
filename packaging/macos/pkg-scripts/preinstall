@@ -1,0 +1,108 @@
+#!/bin/bash
+set -euo pipefail
+
+LABEL="com.open-beagle.signal-https-bridge"
+TARGET="/Library/PrivilegedHelperTools/$LABEL"
+PLIST="/Library/LaunchDaemons/$LABEL.plist"
+APP="/Applications/Signal Desktop.app"
+BACKUP_PARENT="/Library/Application Support/Signal Desktop"
+BACKUP_ROOT="$BACKUP_PARENT/Installer Backups"
+RECOVERY_DIR="$BACKUP_PARENT/Recovery"
+RECOVERY="$RECOVERY_DIR/restore-macos-local-installer-backup.sh"
+
+# The payload installs a root-run recovery tool. Never place it beneath a
+# pre-existing directory controlled by another user or a symlink.
+secure_mode() {
+    local mode
+    mode="$(stat -f '%Lp' "$1")"
+    [[ "$mode" =~ ^[0-7]{3,4}$ ]] && (( (8#$mode & 0022) == 0 ))
+}
+secure_file() {
+    [ ! -L "$1" ] && [ -f "$1" ] &&
+        [ "$(stat -f '%u' "$1")" = "0" ] && secure_mode "$1"
+}
+for existing_dir in "$BACKUP_PARENT" "$BACKUP_ROOT" "$RECOVERY_DIR"; do
+    if [ -L "$existing_dir" ] ||
+       { [ -e "$existing_dir" ] && { [ ! -d "$existing_dir" ] || [ "$(stat -f '%u' "$existing_dir")" != "0" ] || ! secure_mode "$existing_dir"; }; }; then
+        echo "Refusing to use an unsafe product directory." >&2
+        exit 1
+    fi
+done
+if [ -e "$RECOVERY" ] || [ -L "$RECOVERY" ]; then
+    if [ -L "$RECOVERY" ] || [ ! -f "$RECOVERY" ] ||
+       [ "$(stat -f '%u' "$RECOVERY")" != "0" ] || ! secure_mode "$RECOVERY"; then
+        echo "Refusing to replace an unsafe recovery tool path." >&2
+        exit 1
+    fi
+fi
+
+if pgrep -f '^/Applications/Signal Desktop.app/Contents/MacOS/awecloud-signaling-desktop$' >/dev/null; then
+    echo "Quit Signal Desktop before installing this update." >&2
+    exit 1
+fi
+if [ -e "$APP" ] || [ -L "$APP" ]; then
+    if [ -L "$APP" ] || [ ! -d "$APP" ]; then
+        echo "Refusing to replace an unexpected Signal Desktop path." >&2
+        exit 1
+    fi
+    APP_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist" 2>/dev/null || true)"
+    if [ "$APP_ID" != "com.awecloud.signaling.desktop" ]; then
+        echo "Refusing to replace an app with an unexpected bundle identifier." >&2
+        exit 1
+    fi
+    symlinked_entry="$(find "$APP" -type l -print -quit)"
+    if [ -n "$symlinked_entry" ]; then
+        echo "Refusing to replace an app containing symlinked bundle entries." >&2
+        exit 1
+    fi
+    for app_dir in "$APP/Contents" "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/_CodeSignature"; do
+        if [ -L "$app_dir" ] || [ ! -d "$app_dir" ]; then
+            echo "Refusing to replace an app with an unexpected bundle directory." >&2
+            exit 1
+        fi
+    done
+    for app_file in "$APP/Contents/Info.plist" "$APP/Contents/MacOS/awecloud-signaling-desktop"; do
+        if [ -L "$app_file" ] || [ ! -f "$app_file" ]; then
+            echo "Refusing to replace an app with an unexpected bundle file." >&2
+            exit 1
+        fi
+    done
+fi
+if [ -e "$PLIST" ] || [ -L "$PLIST" ] || [ -e "$TARGET" ] || [ -L "$TARGET" ]; then
+    if ! secure_file "$PLIST" || ! secure_file "$TARGET"; then
+        echo "Incomplete or unsafe HTTPS helper installation; refusing to overwrite." >&2
+        exit 1
+    fi
+    read_plist() { /usr/libexec/PlistBuddy -c "Print $1" "$PLIST" 2>/dev/null || true; }
+    if [ "$(read_plist :Label)" != "$LABEL" ] ||
+       [ "$(read_plist :ProgramArguments:0)" != "$TARGET" ] ||
+       [ "$(read_plist :UserName)" != "nobody" ] ||
+       [ "$(read_plist :Sockets:https:SockNodeName)" != "127.0.0.1" ] ||
+       [ "$(read_plist :Sockets:https:SockServiceName)" != "443" ]; then
+        echo "Refusing to replace an unknown HTTPS helper service." >&2
+        exit 1
+    fi
+fi
+if [ ! -e "$PLIST" ] && /usr/bin/nc -z -G 1 127.0.0.1 443 >/dev/null 2>&1; then
+    echo "Local HTTPS port 443 is already in use by another service." >&2
+    exit 1
+fi
+
+# Installer packages are not transactional. Keep the previous product files
+# before the payload replaces them; user configuration is stored elsewhere.
+if [ -e "$APP" ] || [ -e "$PLIST" ]; then
+    install -d -o root -g wheel -m 0700 "$BACKUP_ROOT"
+    BACKUP_DIR="$(mktemp -d "$BACKUP_ROOT/preinstall.XXXXXXXX")"
+    chmod 0700 "$BACKUP_DIR"
+    if [ -e "$APP" ]; then
+        ditto "$APP" "$BACKUP_DIR/Signal Desktop.app"
+        codesign --verify --deep --strict "$BACKUP_DIR/Signal Desktop.app"
+    fi
+    if [ -e "$PLIST" ]; then
+        ditto "$TARGET" "$BACKUP_DIR/$LABEL"
+        ditto "$PLIST" "$BACKUP_DIR/$LABEL.plist"
+        codesign --verify --strict "$BACKUP_DIR/$LABEL"
+        plutil -lint "$BACKUP_DIR/$LABEL.plist"
+    fi
+    echo "Previous Signal Desktop files backed up under $BACKUP_DIR"
+fi

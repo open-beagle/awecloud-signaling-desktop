@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/open-beagle/awecloud-signaling-desktop/internal/launcheripc"
+	"github.com/open-beagle/awecloud-signaling-desktop/internal/version"
 )
 
 const maxManifestSize = 1024 * 1024
@@ -43,7 +44,8 @@ type ManifestUpdate struct {
 }
 
 type ManifestArtifacts struct {
-	App *launcheripc.ArtifactPayload `json:"app"`
+	App       *launcheripc.ArtifactPayload `json:"app"`
+	Installer *launcheripc.ArtifactPayload `json:"installer,omitempty"`
 }
 
 type PublicManifest struct {
@@ -67,7 +69,11 @@ func FetchPublicManifest(ctx context.Context, serverAddress string) (*PublicMani
 	query.Set("component", "desktop")
 	query.Set("os", runtime.GOOS)
 	query.Set("arch", runtime.GOARCH)
-	query.Set("channel", "stable")
+	channel := "stable"
+	if runtime.GOOS == "darwin" && version.IsInternalDevBuild() {
+		channel = "dev"
+	}
+	query.Set("channel", channel)
 	manifestURL.RawQuery = query.Encode()
 
 	client := &http.Client{Timeout: 20 * time.Second}
@@ -100,6 +106,9 @@ func FetchPublicManifest(ctx context.Context, serverAddress string) (*PublicMani
 	if err := validateManifest(&manifest, baseURL); err != nil {
 		return nil, err
 	}
+	if manifest.Release.Channel != channel {
+		return nil, errors.New("update manifest channel does not match this Desktop")
+	}
 	return &manifest, nil
 }
 
@@ -108,6 +117,11 @@ func EvaluateDesktopUpdate(currentVersion, currentCommitID string, manifest *Pub
 		return ManifestUpdate{}
 	}
 	available := isUpdateAvailable(currentVersion, currentCommitID, manifest.Release.Version, manifest.Release.CommitID)
+	if runtime.GOOS == "darwin" && version.IsInternalDevBuild() {
+		// An internal installer has to advance the numeric CFBundleVersion.
+		// A different commit at the same build number is not installable.
+		available = compareReleaseVersion(manifest.Release.Version, currentVersion) > 0
+	}
 	required := manifest.Release.MinSupportedVersion != "" && compareReleaseVersion(currentVersion, manifest.Release.MinSupportedVersion) < 0
 	return ManifestUpdate{Available: available, Required: required}
 }
@@ -216,6 +230,27 @@ func validateManifest(manifest *PublicManifest, serverURL *url.URL) error {
 		return fmt.Errorf("invalid artifact download_url: %w", err)
 	}
 	artifact.DownloadURL = downloadURL.String()
+	if manifest.Artifacts.Installer != nil {
+		installer := manifest.Artifacts.Installer
+		if runtime.GOOS != "darwin" || installer.Role != "installer" || installer.OS != "darwin" || installer.Arch != runtime.GOARCH || installer.PackageType != "installer" {
+			return errors.New("manifest installer artifact does not match this Desktop")
+		}
+		if installer.ID == "" || installer.Size <= 0 || len(installer.SHA256) != 64 {
+			return errors.New("manifest installer artifact has invalid id, size or sha256")
+		}
+		if _, err := hex.DecodeString(installer.SHA256); err != nil {
+			return errors.New("manifest installer artifact has invalid sha256")
+		}
+		installer.SHA256 = strings.ToLower(installer.SHA256)
+		installerURL, err := serverURL.Parse(installer.DownloadURL)
+		if err != nil || installerURL.Host == "" {
+			return errors.New("manifest installer artifact has invalid download_url")
+		}
+		if err := validateNetworkURL(installerURL); err != nil {
+			return fmt.Errorf("invalid installer download_url: %w", err)
+		}
+		installer.DownloadURL = installerURL.String()
+	}
 	return nil
 }
 

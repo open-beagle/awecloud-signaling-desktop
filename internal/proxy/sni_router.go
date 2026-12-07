@@ -12,12 +12,14 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/open-beagle/awecloud-signaling-desktop/internal/httpsbridge"
 )
 
 const (
-	// DefaultHTTPSListenIP 优先绑定本机 127.0.0.1:443（全平台免 lo0 alias，macOS 零提权）
+	// DefaultHTTPSListenIP 是浏览器看到的本地 HTTPS 入口地址。
 	DefaultHTTPSListenIP = "127.0.0.1"
-	// FallbackHTTPSListenIP 当 127.0.0.1:443 被本机其他服务占用时回退的单一固定 VIP
+	// FallbackHTTPSListenIP 是非 macOS 平台的备用本地入口。
 	FallbackHTTPSListenIP = "127.1.0.44"
 	// HTTPSListenPort 标准 HTTPS 监听端口
 	HTTPSListenPort = 443
@@ -36,8 +38,8 @@ type SNIRouter struct {
 	fallbackIP   string
 	port         int
 
-	startMu  sync.Mutex
-	mu       sync.RWMutex
+	startMu     sync.Mutex
+	mu          sync.RWMutex
 	listenIP    string
 	listener    net.Listener
 	routes      map[string]string // normalized domain -> remoteAddr (AgentIP:Port)
@@ -55,8 +57,8 @@ func NewSNIRouter(dial DialFunc, prepareAlias func(ip string) error) *SNIRouter 
 		dial:         dial,
 		prepareAlias: prepareAlias,
 		primaryIP:    DefaultHTTPSListenIP,
-		fallbackIP:   FallbackHTTPSListenIP,
-		port:         HTTPSListenPort,
+		fallbackIP:   localRouterFallbackIP,
+		port:         localRouterListenPort,
 		routes:       make(map[string]string),
 		activeConns:  make(map[net.Conn]struct{}),
 		ctx:          ctx,
@@ -90,6 +92,9 @@ func (r *SNIRouter) EnsureStarted() (string, error) {
 			if aliasErr := r.prepareAlias(r.fallbackIP); aliasErr != nil {
 				log.Printf("[SNIRouter] 回退 VIP alias(%s) 预配置警告: %v", r.fallbackIP, aliasErr)
 			}
+		}
+		if r.fallbackIP == "" {
+			return "", fmt.Errorf("监听 %s 失败: %w", primaryAddr, err)
 		}
 		fallbackAddr := fmt.Sprintf("%s:%d", r.fallbackIP, r.port)
 		ln, err = net.Listen("tcp", fallbackAddr)
@@ -224,7 +229,21 @@ func (r *SNIRouter) handleConn(clientConn net.Conn) {
 		_ = clientConn.Close()
 	}()
 
-	sni, clientHelloBytes, err := peekClientHelloSNI(clientConn, 5*time.Second)
+	_ = clientConn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var first [1]byte
+	if _, err := io.ReadFull(clientConn, first[:]); err != nil {
+		return
+	}
+	if first[0] == httpsbridge.RouterProbeRequest[0] {
+		rest := make([]byte, len(httpsbridge.RouterProbeRequest)-1)
+		if _, err := io.ReadFull(clientConn, rest); err == nil && string(append(first[:], rest...)) == httpsbridge.RouterProbeRequest {
+			_, _ = io.WriteString(clientConn, httpsbridge.RouterProbeReply)
+		}
+		return
+	}
+	_ = clientConn.SetReadDeadline(time.Time{})
+	peekConn := &prefixedConn{Conn: clientConn, reader: io.MultiReader(bytes.NewReader(first[:]), clientConn)}
+	sni, clientHelloBytes, err := peekClientHelloSNI(peekConn, 5*time.Second)
 	if err != nil {
 		log.Printf("[SNIRouter] 读取 TLS ClientHello SNI 失败: %v", err)
 		return
@@ -273,6 +292,13 @@ func (r *SNIRouter) handleConn(clientConn net.Conn) {
 
 	copyWG.Wait()
 }
+
+type prefixedConn struct {
+	net.Conn
+	reader io.Reader
+}
+
+func (c *prefixedConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
 
 func closeWriteConn(c net.Conn) {
 	type halfCloser interface {

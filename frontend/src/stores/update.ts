@@ -28,7 +28,7 @@ export interface PublicManifest {
     min_supported_version?: string
   }
   update: { available: boolean; required: boolean }
-  artifacts: { app: ArtifactInfo }
+  artifacts: { app: ArtifactInfo; installer?: ArtifactInfo }
 }
 
 export interface DesktopUpdateState {
@@ -53,7 +53,9 @@ export const useUpdateStore = defineStore('update', () => {
   const updateAvailable = computed(() => Boolean(manifest.value?.update?.available))
   const targetVersion = computed(() => manifest.value?.release?.version || '')
   const releaseNotes = computed(() => manifest.value?.release?.release_notes || '')
-  const artifactSize = computed(() => manifest.value?.artifacts?.app?.size || 0)
+  const artifactSize = computed(() => (navigator.userAgent.includes('Mac')
+    ? manifest.value?.artifacts?.installer?.size
+    : manifest.value?.artifacts?.app?.size) || 0)
   const required = computed(() => Boolean(manifest.value?.update?.required))
 
   const setLocalVersion = (version: string, commitID: string, commitTime: string) => {

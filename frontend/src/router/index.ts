@@ -10,6 +10,7 @@ import Logs from '../views/Logs.vue'
 import Devices from '../views/Devices.vue'
 import Services from '../views/Services.vue'
 import Containers from '../views/Containers.vue'
+import Permissions from '../views/Permissions.vue'
 
 const routes = [
   {
@@ -65,6 +66,11 @@ const routes = [
         path: 'devices',
         name: 'Devices',
         component: Devices
+      },
+      {
+        path: 'permissions',
+        name: 'Permissions',
+        component: Permissions
       }
     ]
   }

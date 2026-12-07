@@ -127,7 +127,7 @@ export function DeleteDevice(deviceToken) {
 }
 
 /**
- * EnsureSystemDNSConfigured 手动触发一次性系统 DNS / NRPT 域名后缀规则持久化注册
+ * EnsureSystemDNSConfigured 手动触发一次性系统 DNS / NRPT 与受管确定性 hosts 持久化注册
  * @returns {$CancellablePromise<$models.DomainNamespaceStatus | null>}
  */
 export function EnsureSystemDNSConfigured() {
@@ -261,12 +261,33 @@ export function GetLogs() {
 }
 
 /**
+ * GetMacOSHTTPSBridgeStatus is read-only and never requests administrator
+ * authorization. The permissions UI can call it before and after an action.
+ * @returns {$CancellablePromise<$models.MacOSHTTPSBridgeStatus | null>}
+ */
+export function GetMacOSHTTPSBridgeStatus() {
+    return $Call.ByID(3021177482).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType39($result);
+    }));
+}
+
+/**
+ * GetMacOSWebDNSStatus is read-only and does not request administrator rights.
+ * @returns {$CancellablePromise<$models.MacOSWebDNSStatus | null>}
+ */
+export function GetMacOSWebDNSStatus() {
+    return $Call.ByID(1565356567).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType41($result);
+    }));
+}
+
+/**
  * GetPeerLinkStates 查询在线对端节点的实时 P2P 直连 / DERP 中继路径状态
  * @returns {$CancellablePromise<{ [_ in string]?: $models.PeerLinkState | null }>}
  */
 export function GetPeerLinkStates() {
     return $Call.ByID(1826690293).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType40($result);
+        return $$createType44($result);
     }));
 }
 
@@ -276,7 +297,7 @@ export function GetPeerLinkStates() {
  */
 export function GetProxyStatus() {
     return $Call.ByID(391408139).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType43($result);
+        return $$createType47($result);
     }));
 }
 
@@ -287,7 +308,7 @@ export function GetProxyStatus() {
  */
 export function GetResourceTenants() {
     return $Call.ByID(223320176).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType45($result);
+        return $$createType49($result);
     }));
 }
 
@@ -297,7 +318,7 @@ export function GetResourceTenants() {
  */
 export function GetResources() {
     return $Call.ByID(2898432568).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType48($result);
+        return $$createType52($result);
     }));
 }
 
@@ -316,7 +337,7 @@ export function GetServices() {
  */
 export function GetTunnelStatus() {
     return $Call.ByID(3308965971).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType50($result);
+        return $$createType54($result);
     }));
 }
 
@@ -325,7 +346,7 @@ export function GetTunnelStatus() {
  */
 export function GetVersion() {
     return $Call.ByID(1667803041).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType52($result);
+        return $$createType56($result);
     }));
 }
 
@@ -349,7 +370,7 @@ export function HideToTray() {
  */
 export function InstallKubeconfig(request) {
     return $Call.ByID(2852743479, request).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType54($result);
+        return $$createType58($result);
     }));
 }
 
@@ -413,7 +434,7 @@ export function OpenLoginWindow(loginURL) {
  */
 export function PrepareDeviceRDPEndpoint(deviceToken) {
     return $Call.ByID(3382740049, deviceToken).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType56($result);
+        return $$createType60($result);
     }));
 }
 
@@ -430,6 +451,17 @@ export function QuitApp() {
  */
 export function ReconnectTunnel() {
     return $Call.ByID(409053384);
+}
+
+/**
+ * RepairMacOSHTTPSBridge performs only the fixed, user-initiated local helper
+ * action. The UI cannot supply a shell command, path, address, or port.
+ * @returns {$CancellablePromise<$models.MacOSHTTPSBridgeStatus | null>}
+ */
+export function RepairMacOSHTTPSBridge() {
+    return $Call.ByID(3808829175).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType39($result);
+    }));
 }
 
 /**
@@ -450,7 +482,7 @@ export function SetAutostartEnabled(enabled) {
  */
 export function SetContainerServiceLocalPort(resourceID, localPort) {
     return $Call.ByID(1340784315, resourceID, localPort).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType48($result);
+        return $$createType52($result);
     }));
 }
 
@@ -497,7 +529,7 @@ export function Startup() {
  */
 export function SwitchResourceTenant(tenantID) {
     return $Call.ByID(418404945, tenantID).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType48($result);
+        return $$createType52($result);
     }));
 }
 
@@ -529,7 +561,7 @@ export function UpdateDeviceRDPConfig(input) {
  */
 export function WaitForLoginResultGRPC(serverAddr, sessionID, deviceFingerprint) {
     return $Call.ByID(3344282757, serverAddr, sessionID, deviceFingerprint).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType58($result);
+        return $$createType62($result);
     }));
 }
 
@@ -572,24 +604,28 @@ const $$createType34 = $Create.Array($$createType33);
 const $$createType35 = rdp$0.LocalRDPStatus.createFrom;
 const $$createType36 = $Create.Nullable($$createType35);
 const $$createType37 = $Create.Array($Create.Any);
-const $$createType38 = $models.PeerLinkState.createFrom;
+const $$createType38 = $models.MacOSHTTPSBridgeStatus.createFrom;
 const $$createType39 = $Create.Nullable($$createType38);
-const $$createType40 = $Create.Map($Create.Any, $$createType39);
-const $$createType41 = $models.ProxyStatusInfo.createFrom;
-const $$createType42 = $Create.Nullable($$createType41);
-const $$createType43 = $Create.Array($$createType42);
-const $$createType44 = $models.ResourceTenantInfo.createFrom;
-const $$createType45 = $Create.Array($$createType44);
-const $$createType46 = client$0.ResourceInfo.createFrom;
-const $$createType47 = $Create.Nullable($$createType46);
-const $$createType48 = $Create.Array($$createType47);
-const $$createType49 = $models.TunnelStatus.createFrom;
-const $$createType50 = $Create.Nullable($$createType49);
-const $$createType51 = $models.VersionInfo.createFrom;
-const $$createType52 = $Create.Nullable($$createType51);
-const $$createType53 = $models.KubeconfigInstallResult.createFrom;
+const $$createType40 = $models.MacOSWebDNSStatus.createFrom;
+const $$createType41 = $Create.Nullable($$createType40);
+const $$createType42 = $models.PeerLinkState.createFrom;
+const $$createType43 = $Create.Nullable($$createType42);
+const $$createType44 = $Create.Map($Create.Any, $$createType43);
+const $$createType45 = $models.ProxyStatusInfo.createFrom;
+const $$createType46 = $Create.Nullable($$createType45);
+const $$createType47 = $Create.Array($$createType46);
+const $$createType48 = $models.ResourceTenantInfo.createFrom;
+const $$createType49 = $Create.Array($$createType48);
+const $$createType50 = client$0.ResourceInfo.createFrom;
+const $$createType51 = $Create.Nullable($$createType50);
+const $$createType52 = $Create.Array($$createType51);
+const $$createType53 = $models.TunnelStatus.createFrom;
 const $$createType54 = $Create.Nullable($$createType53);
-const $$createType55 = rdp$0.RDPEndpointInfo.createFrom;
+const $$createType55 = $models.VersionInfo.createFrom;
 const $$createType56 = $Create.Nullable($$createType55);
-const $$createType57 = $models.LoginResultGRPC.createFrom;
+const $$createType57 = $models.KubeconfigInstallResult.createFrom;
 const $$createType58 = $Create.Nullable($$createType57);
+const $$createType59 = rdp$0.RDPEndpointInfo.createFrom;
+const $$createType60 = $Create.Nullable($$createType59);
+const $$createType61 = $models.LoginResultGRPC.createFrom;
+const $$createType62 = $Create.Nullable($$createType61);

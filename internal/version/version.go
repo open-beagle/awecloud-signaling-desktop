@@ -11,7 +11,12 @@ var (
 	GitCommit   = "unknown"
 	BuildTime   = "unknown"
 	BuildNumber = "0"
+	// Only local macOS builds explicitly compiled with this marker may use
+	// unsigned internal installer updates. Never read it from runtime config.
+	InternalDevBuild = "false"
 )
+
+func IsInternalDevBuild() bool { return InternalDevBuild == "true" }
 
 func init() {
 	// 如果是 dev 版本，尝试从环境变量读取版本号

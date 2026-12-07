@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/open-beagle/awecloud-signaling-desktop/internal/launcheripc"
+	"github.com/open-beagle/awecloud-signaling-desktop/internal/version"
 	"github.com/stretchr/testify/require"
 )
 
@@ -182,6 +183,36 @@ func TestFetchPublicManifestDoesNotSendLocalBuildIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, EvaluateDesktopUpdate("1.0.2", "abcdef0", manifest).Available)
 	require.False(t, EvaluateDesktopUpdate("1.0.2", "1122334", manifest).Available)
+}
+
+func TestInternalMacManifestUsesDevChannel(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("internal macOS update only")
+	}
+	previous := version.InternalDevBuild
+	version.InternalDevBuild = "true"
+	t.Cleanup(func() { version.InternalDevBuild = previous })
+	digest := strings.Repeat("a", 64)
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "dev", r.URL.Query().Get("channel"))
+		now := time.Now().UTC()
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"schema_version": 1, "generated_at": now.Format(time.RFC3339), "expires_at": now.Add(10 * time.Minute).Format(time.RFC3339),
+			"release": map[string]any{"version": "1.0.199", "channel": "dev", "published_at": now.Format(time.RFC3339)},
+			"artifacts": map[string]any{
+				"app":       map[string]any{"id": "app", "role": "app", "os": "darwin", "arch": runtime.GOARCH, "package_type": "zip", "filename": "desktop.zip", "download_url": server.URL + "/app", "size": 1, "sha256": digest},
+				"installer": map[string]any{"id": "pkg", "role": "installer", "os": "darwin", "arch": runtime.GOARCH, "package_type": "installer", "filename": "desktop.pkg", "download_url": server.URL + "/pkg", "size": 1, "sha256": digest},
+			},
+		})
+	}))
+	defer server.Close()
+	manifest, err := FetchPublicManifest(t.Context(), server.URL)
+	require.NoError(t, err)
+	require.Equal(t, "dev", manifest.Release.Channel)
+	require.True(t, EvaluateDesktopUpdate("1.0.198", "", manifest).Available)
+	require.False(t, EvaluateDesktopUpdate("1.0.199", "", manifest).Available)
+	require.False(t, EvaluateDesktopUpdate("1.0.199", "different-commit", manifest).Available)
 }
 
 func TestEnsureCurrentAppMigratesHashedCurrentEntry(t *testing.T) {

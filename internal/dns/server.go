@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -80,6 +81,19 @@ func (s *Server) SetAcceleratedDomains(domains []string) {
 	s.suffixMu.Lock()
 	s.acceleratedDomains = next
 	s.suffixMu.Unlock()
+}
+
+// AcceleratedDomains returns a sorted copy of the locally synced HTTPS
+// domains. Reading this snapshot does not fetch resources or alter routing.
+func (s *Server) AcceleratedDomains() []string {
+	s.suffixMu.RLock()
+	domains := make([]string, 0, len(s.acceleratedDomains))
+	for domain := range s.acceleratedDomains {
+		domains = append(domains, domain)
+	}
+	s.suffixMu.RUnlock()
+	sort.Strings(domains)
+	return domains
 }
 
 func (s *Server) matchesAcceleratedDomain(domain string) bool {
@@ -263,18 +277,18 @@ func (s *Server) handleQuery(packet []byte, remoteAddr *net.UDPAddr) {
 
 	// 已授权的公网 HTTPS 加速域名（通过系统 NRPT / /etc/resolver 分流至此，不污染 hosts）
 	if s.matchesAcceleratedDomain(domain) {
-		if qtype != 1 { // 拦截 AAAA/HTTPS 查询，避免浏览器走公网 IPv6 绕过本地 127.0.0.1:443
-			resp := buildDNSNoData(packet, questionEnd)
-			s.conn.WriteToUDP(resp, remoteAddr)
-			return
-		}
 		if targetIP, ok := s.resolve(domain); ok && targetIP != "" {
+			if qtype != 1 { // 入口就绪时阻止 IPv6 / HTTPS 记录绕过本地 443
+				resp := buildDNSNoData(packet, questionEnd)
+				s.conn.WriteToUDP(resp, remoteAddr)
+				return
+			}
 			resp := buildDNSResponse(packet, questionEnd, targetIP)
 			s.conn.WriteToUDP(resp, remoteAddr)
 			log.Printf("[DNS] 公网加速解析: %s → %s", domain, targetIP)
 			return
 		}
-		// 解析失败（如权限撤销或未就绪）时无缝回退公网 DNS，不返回 NXDOMAIN
+		// 入口未就绪时所有记录类型都回退公网，不能仅放行 A 而屏蔽 AAAA。
 	}
 
 	// 非受管域名，转发到上游 DNS
