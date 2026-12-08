@@ -31,6 +31,7 @@ func ResolveUpdateServerAddress(defaultAddress string) string {
 
 type ManifestRelease struct {
 	Version             string `json:"version"`
+	DisplayVersion      string `json:"display_version,omitempty"`
 	CommitID            string `json:"commit_id"`
 	Channel             string `json:"channel"`
 	ReleaseNotes        string `json:"release_notes"`
@@ -185,6 +186,13 @@ func validateManifest(manifest *PublicManifest, serverURL *url.URL) error {
 		return err
 	}
 	manifest.Release.Version = version
+	if manifest.Release.DisplayVersion != "" {
+		displayVersion, err := normalizeVersion(manifest.Release.DisplayVersion)
+		if err != nil {
+			return fmt.Errorf("invalid display_version: %w", err)
+		}
+		manifest.Release.DisplayVersion = displayVersion
+	}
 
 	generatedAt, err := time.Parse(time.RFC3339, manifest.GeneratedAt)
 	if err != nil {

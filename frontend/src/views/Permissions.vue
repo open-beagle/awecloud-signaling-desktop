@@ -1,15 +1,28 @@
 <template>
   <div class="permissions-page">
-    <div class="eyebrow">macOS · 本机配置</div>
-    <h1>系统权限</h1>
-    <p class="intro">Signal 仅为访问受授权资源配置本机网络入口。点击右侧按钮后，macOS 会显示自己的管理员授权窗口；应用不会读取或保存管理员密码。</p>
+    <div class="page-header">
+      <div class="header-left">
+        <h2>系统权限</h2>
+        <p>为已授权资源配置本机网络入口；管理员密码只输入在 macOS 系统窗口。</p>
+      </div>
+      <div class="header-right">
+        <el-tooltip content="重新检测本机授权配置" placement="bottom">
+          <el-button :icon="Refresh" circle aria-label="重新检测本机授权配置" :loading="busy === 'check'" :disabled="!!busy && busy !== 'check'" @click="() => refresh()" />
+        </el-tooltip>
+        <el-tooltip content="操作说明" placement="bottom">
+          <el-button :icon="QuestionFilled" circle aria-label="操作说明" @click="showInstructions" />
+        </el-tooltip>
+      </div>
+    </div>
 
-    <div class="summary" :class="{ ready: allReady }" role="status" aria-live="polite">
+    <div class="permissions-content">
+
+    <div class="summary" :class="{ ready: allAuthorized }" role="status" aria-live="polite">
       <div>
         <strong>{{ summaryTitle }}</strong>
-        <small>{{ allReady ? '这仅代表本机配置；请到 Web 页面核对登录、证书和 P2P。' : '完成后重新检测，再到 Web 页面确认资源与 P2P 状态。' }}</small>
+        <small>完成后到 Web 页面核对登录、证书和 P2P 通道；已授权不代表当前链路已就绪。</small>
       </div>
-      <span class="count">{{ readyCount }} / 2 已就绪</span>
+      <span class="count">{{ authorizedCount }} / 2 已授权</span>
     </div>
 
     <div class="section-head"><h2>访问 Web 必需</h2><small>由用户主动授权</small></div>
@@ -21,10 +34,10 @@
           <small>仅监听 127.0.0.1:443，并转发给普通用户运行的 Desktop；安装需要一次管理员授权。</small>
           <small v-if="bridge?.reason && !bridge.ready" class="reason">{{ bridge.reason }}</small>
         </div>
-        <span class="status" :class="{ ready: bridge?.ready }">{{ bridgeText }}</span>
-        <el-button type="primary" :plain="!!bridge?.service_registered" :disabled="!!bridge?.ready || !bridge?.supported || !!busy" :loading="busy === 'bridge'" @click="handleBridge">
-          {{ bridge?.service_registered ? '修复辅助服务' : '安装并授权' }}
-        </el-button>
+        <div class="permission-state">
+          <span class="status" :class="{ ready: bridgeAuthorized }">{{ bridgeText }}</span>
+          <el-button v-if="bridgeNeedsAuthorization" type="primary" :disabled="!!busy" :loading="busy === 'bridge'" @click="handleBridge">安装并授权</el-button>
+        </div>
       </div>
       <div class="row">
         <div class="icon" aria-hidden="true">⌕</div>
@@ -33,8 +46,10 @@
           <small>只把已授权 Web 域名交给本机 DNS；写入或更新 macOS resolver 时需要管理员授权。</small>
           <small v-if="dnsStatus?.reason && !dnsStatus.ready" class="reason">{{ dnsStatus.reason }}</small>
         </div>
-        <span class="status" :class="{ ready: dnsStatus?.ready }">{{ dnsText }}</span>
-        <el-button type="primary" :disabled="!!dnsStatus?.ready || !dnsStatus?.supported || !!busy" :loading="busy === 'dns'" @click="handleDNS">启用并授权</el-button>
+        <div class="permission-state">
+          <span class="status" :class="{ ready: dnsAuthorized }">{{ dnsText }}</span>
+          <el-button v-if="dnsNeedsAuthorization" type="primary" :disabled="!!busy" :loading="busy === 'dns'" @click="handleDNS">启用并授权</el-button>
+        </div>
       </div>
     </div>
 
@@ -46,16 +61,15 @@
           <strong>其他资源本地地址</strong>
           <small>使用 SSH/Kubernetes 等需要独立本地地址的资源时，macOS 可能要求授权添加 loopback 别名。</small>
         </div>
-        <span class="status optional">尚未需要</span>
-        <el-button type="primary" plain @click="showOptionalHelp">了解何时授权</el-button>
+        <div class="permission-state">
+          <span class="status optional">尚未需要</span>
+          <el-button plain @click="showOptionalHelp">了解何时授权</el-button>
+        </div>
       </div>
     </div>
 
     <div class="note"><strong>这些不是系统授权：</strong>登录账号、P2P 直连和代理规则属于连接与配置状态。Signal 不要求屏幕录制、麦克风、摄像头或辅助功能权限。</div>
     <div v-if="actionError" class="action-error" role="alert">{{ actionError }}</div>
-    <div class="footer-actions">
-      <el-button type="primary" plain :loading="busy === 'check'" :disabled="!!busy && busy !== 'check'" @click="() => refresh()">重新检测</el-button>
-      <el-button link type="primary" @click="showInstructions">查看操作说明</el-button>
     </div>
   </div>
 </template>
@@ -63,6 +77,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { QuestionFilled, Refresh } from '@element-plus/icons-vue'
 import {
   EnsureSystemDNSConfigured,
   GetMacOSHTTPSBridgeStatus,
@@ -75,24 +90,28 @@ const bridge = ref<MacOSHTTPSBridgeStatus | null>(null)
 const dnsStatus = ref<MacOSWebDNSStatus | null>(null)
 const busy = ref<'check' | 'bridge' | 'dns' | ''>('')
 const actionError = ref('')
-const readyCount = computed(() => Number(!!bridge.value?.ready) + Number(!!dnsStatus.value?.ready))
-const allReady = computed(() => readyCount.value === 2)
+const bridgeAuthorized = computed(() => Boolean(bridge.value?.supported && bridge.value.service_registered))
+const dnsAuthorized = computed(() => Boolean(dnsStatus.value?.supported && dnsStatus.value.domain_count > 0 && dnsStatus.value.configured_domains === dnsStatus.value.domain_count))
+const bridgeNeedsAuthorization = computed(() => Boolean(bridge.value?.supported && !bridgeAuthorized.value))
+const dnsNeedsAuthorization = computed(() => Boolean(dnsStatus.value?.supported && dnsStatus.value.domain_count > 0 && !dnsAuthorized.value))
+const authorizedCount = computed(() => Number(bridgeAuthorized.value) + Number(dnsAuthorized.value))
+const allAuthorized = computed(() => authorizedCount.value === 2)
 const summaryTitle = computed(() => {
   if (bridge.value && !bridge.value.supported) return '当前系统不适用 macOS 权限配置'
-  return allReady.value ? '必要配置已就绪' : `还需完成 ${2 - readyCount.value} 项必要配置`
+  if (!bridge.value || !dnsStatus.value) return '正在检测必要授权'
+  if (dnsStatus.value.supported && !dnsStatus.value.domain_count) return '等待授权 Web 域名同步'
+  return allAuthorized.value ? '必要授权已完成' : `还需完成 ${2 - authorizedCount.value} 项必要授权`
 })
 const bridgeText = computed(() => {
   if (!bridge.value) return '待检测'
   if (!bridge.value.supported) return '不适用'
-  if (bridge.value.ready) return '已就绪'
-  return bridge.value.service_registered ? '已注册 · 待就绪' : '未安装 · 待授权'
+  return bridgeAuthorized.value ? '已授权' : '未授权'
 })
 const dnsText = computed(() => {
   if (!dnsStatus.value) return '待检测'
   if (!dnsStatus.value.supported) return '不适用'
-  if (dnsStatus.value.ready) return '已就绪'
   if (!dnsStatus.value.domain_count) return '等待 Web 资源同步'
-  return `${dnsStatus.value.configured_domains} / ${dnsStatus.value.domain_count} 已配置`
+  return dnsAuthorized.value ? '已授权' : '未授权'
 })
 
 const refresh = async (clearError = true) => {
@@ -128,7 +147,7 @@ const handleBridge = async () => {
     busy.value = ''
     await refresh(false)
   }
-  if (!actionError.value && bridge.value?.ready) ElMessage.success('本机 HTTPS 辅助服务已就绪')
+  if (!actionError.value && bridgeAuthorized.value) ElMessage.success('本机 HTTPS 辅助服务已授权')
 }
 
 const handleDNS = async () => {
@@ -147,7 +166,7 @@ const handleDNS = async () => {
     busy.value = ''
     await refresh(false)
   }
-  if (!actionError.value && dnsStatus.value?.ready) ElMessage.success('精确域名解析已就绪')
+  if (!actionError.value && dnsAuthorized.value) ElMessage.success('精确域名解析已授权')
 }
 
 const showOptionalHelp = () => ElMessageBox.alert('Web 访问不需要此项。仅在使用需要 127.1.x.x 本地地址的 SSH/Kubernetes 资源时，系统才可能请求管理员授权。', '其他资源本地地址', { confirmButtonText: '知道了' })
@@ -157,19 +176,17 @@ onMounted(() => { void refresh() })
 </script>
 
 <style scoped>
-.permissions-page{width:min(100%,1080px);margin:0 auto;padding:32px clamp(18px,4vw,56px);color:#253044}
-.eyebrow{font-size:12px;letter-spacing:.08em;color:#6a81a2;text-transform:uppercase}
-h1{font-size:27px;margin:5px 0;color:#172b47}h2{font-size:17px;margin:0;color:#1f3656}
-p{margin:0;color:#6b7788}.intro{max-width:760px;line-height:1.6}
-.summary{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:24px 0;background:#fff;border:1px solid #dfe6ef;border-radius:12px;padding:18px 20px;box-shadow:0 5px 25px #263c5d0a}
-.summary strong{font-size:17px;color:#24426b}.summary small{display:block;color:#7a8798;margin-top:4px}.count{font-weight:750;color:#aa6a11;white-space:nowrap}.summary.ready .count{color:#2e8b57}
-.section-head{display:flex;justify-content:space-between;align-items:center;margin:30px 0 12px}.section-head small{color:#8a96a5}
-.rows{border:1px solid #dfe6ef;border-radius:11px;overflow:hidden;background:#fff}
-.row{display:grid;grid-template-columns:42px minmax(0,1fr) 120px 150px;gap:16px;align-items:center;padding:17px 19px;border-top:1px solid #e7ebf0}.row:first-child{border-top:0}
+.permissions-page{height:100%;min-height:0;display:flex;flex-direction:column;background:#f4f6f9;color:#262626}
+.page-header{flex:none;display:flex;align-items:center;justify-content:space-between;gap:16px;background:#fff;border-bottom:1px solid #ebeef5;padding:18px 28px}
+.header-left{min-width:0}.header-left h2{margin:0;color:#1f2937;font-size:19px;font-weight:600}.header-left p{margin:4px 0 0;color:#909399;font-size:12px;line-height:1.5}
+.header-right{display:flex;align-items:center;gap:8px;flex:none}.permissions-content{flex:1;min-height:0;overflow-y:auto;padding:20px 28px 28px}
+.summary{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:18px;background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:14px 16px}
+.summary strong{font-size:14px;font-weight:600}.summary small{display:block;color:#8c8c8c;font-size:12px;margin-top:2px}.count{font-size:12px;color:#d48806;white-space:nowrap}.summary.ready .count{color:#389e0d}
+.section-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:18px 0 8px}.section-head h2{font-size:14px;font-weight:600;margin:0}.section-head small{font-size:12px;color:#8c8c8c}
+.rows{border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;background:#fff}.row{display:grid;grid-template-columns:40px minmax(0,1fr) minmax(185px,220px);gap:14px;align-items:center;min-height:76px;padding:12px 16px;border-top:1px solid #f0f0f0}.row:first-child{border-top:0}
 .icon{display:grid;place-items:center;background:#eaf2ff;color:#2b65ab;width:39px;height:39px;border-radius:9px;font-size:19px}
-.description{min-width:0}.description strong{display:block;font-size:14px;color:#203550}.description small{display:block;color:#738195;margin-top:3px;line-height:1.45}.description .reason{color:#ad6b15}
-.status{font-size:12px;color:#ad6b15}.status.ready{color:#29865d}.status.optional{color:#738195}
-.row :deep(.el-button){min-width:138px;justify-self:end}.note{margin-top:18px;padding:15px 18px;border-left:3px solid #5d8cc5;background:#ecf4ff;color:#516880}.note strong{color:#2e4f75}
-.action-error{margin-top:14px;color:#b42318}.footer-actions{display:flex;gap:10px;align-items:center;margin-top:22px;flex-wrap:wrap}
-@media(max-width:760px){.permissions-page{padding:24px 15px}.row{grid-template-columns:40px 1fr;gap:9px 14px}.row .status,.row :deep(.el-button){grid-column:2;justify-self:start}.summary{align-items:flex-start}}
+.description{min-width:0}.description strong{display:block;font-size:13px;font-weight:500}.description small{display:block;color:#8c8c8c;font-size:12px;margin-top:3px;line-height:1.45}.description .reason{color:#ad6b15}
+.permission-state{display:flex;align-items:center;justify-content:flex-end;gap:12px}.permission-state :deep(.el-button){min-width:116px}.status{font-size:12px;color:#d48806;white-space:nowrap}.status.ready{color:#389e0d;font-weight:600}.status.optional{color:#8c8c8c}
+.note{margin-top:14px;padding:10px 12px;background:#fafafa;border:1px solid #e8e8e8;border-radius:4px;color:#595959;font-size:12px}.action-error{margin-top:14px;color:#b42318}
+@media(max-width:760px){.page-header{padding:16px}.permissions-content{padding:16px}.row{grid-template-columns:40px minmax(0,1fr);gap:8px 12px}.permission-state{grid-column:2;justify-content:flex-start;flex-wrap:wrap}.summary{align-items:flex-start;flex-wrap:wrap}.section-head{flex-wrap:wrap}}
 </style>

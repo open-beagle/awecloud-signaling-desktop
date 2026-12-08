@@ -55,5 +55,25 @@ func TestInternalInstallerUsesBuildVersionAndLocalReceipt(t *testing.T) {
 	require.ErrorContains(t, VerifyPackageVersion(pkg, "1.0.199"), "does not match")
 	require.ErrorContains(t, VerifyPackage(pkg, hex.EncodeToString(make([]byte, 32)), internalTeam), "SHA-256 mismatch")
 	version.InternalDevBuild = "false"
-	require.ErrorContains(t, VerifyPackage(pkg, hex.EncodeToString(digest[:]), internalTeam), "invalid Apple team")
+	require.ErrorContains(t, VerifyPackage(pkg, hex.EncodeToString(digest[:]), internalTeam), "invalid distribution identity")
+}
+
+func TestUnsignedStableInstallerUsesFormalReceipt(t *testing.T) {
+	previous := version.InternalDevBuild
+	version.InternalDevBuild = "false"
+	t.Cleanup(func() { version.InternalDevBuild = previous })
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "placeholder"), []byte("test"), 0600))
+	pkg := filepath.Join(t.TempDir(), "stable.pkg")
+	output, err := exec.Command("pkgbuild", "--root", root,
+		"--identifier", formalReceipt, "--version", "1.0.6", pkg).CombinedOutput()
+	require.NoError(t, err, string(output))
+	data, err := os.ReadFile(pkg)
+	require.NoError(t, err)
+	digest := sha256.Sum256(data)
+	require.NoError(t, VerifyPackage(pkg, hex.EncodeToString(digest[:]), unsignedTeam))
+	require.NoError(t, VerifyPackageVersion(pkg, "1.0.6"))
+	require.ErrorContains(t, VerifyPackage(pkg, hex.EncodeToString(make([]byte, 32)), unsignedTeam), "SHA-256 mismatch")
+	version.InternalDevBuild = "true"
+	require.ErrorContains(t, VerifyPackage(pkg, hex.EncodeToString(digest[:]), unsignedTeam), "invalid distribution identity")
 }

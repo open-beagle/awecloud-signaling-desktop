@@ -20,6 +20,7 @@ export interface PublicManifest {
   release: {
     id?: string
     version: string
+    display_version?: string
     commit_id?: string
     commit_time?: string
     published_at?: string
@@ -33,6 +34,7 @@ export interface PublicManifest {
 
 export interface DesktopUpdateState {
   current_version: string
+  current_display_version?: string
   current_commit_id: string
   current_commit_time: string
   checked_at: string
@@ -41,6 +43,7 @@ export interface DesktopUpdateState {
 
 export const useUpdateStore = defineStore('update', () => {
   const currentVersion = ref('')
+  const currentDisplayVersion = ref('')
   const currentCommitID = ref('')
   const currentCommitTime = ref('')
   const manifest = ref<PublicManifest | null>(null)
@@ -52,20 +55,22 @@ export const useUpdateStore = defineStore('update', () => {
 
   const updateAvailable = computed(() => Boolean(manifest.value?.update?.available))
   const targetVersion = computed(() => manifest.value?.release?.version || '')
+  const targetDisplayVersion = computed(() => manifest.value?.release?.display_version || targetVersion.value)
   const releaseNotes = computed(() => manifest.value?.release?.release_notes || '')
   const artifactSize = computed(() => (navigator.userAgent.includes('Mac')
     ? manifest.value?.artifacts?.installer?.size
     : manifest.value?.artifacts?.app?.size) || 0)
   const required = computed(() => Boolean(manifest.value?.update?.required))
 
-  const setLocalVersion = (version: string, commitID: string, commitTime: string) => {
+  const setLocalVersion = (version: string, commitID: string, commitTime: string, displayVersion = '') => {
     currentVersion.value = version
+    currentDisplayVersion.value = displayVersion || version
     currentCommitID.value = commitID
     currentCommitTime.value = commitTime
   }
 
   const applyCheck = (state: DesktopUpdateState) => {
-    setLocalVersion(state.current_version, state.current_commit_id, state.current_commit_time)
+    setLocalVersion(state.current_version, state.current_commit_id, state.current_commit_time, state.current_display_version)
     manifest.value = state.manifest
     checkedAt.value = state.checked_at
     checkError.value = ''
@@ -74,9 +79,9 @@ export const useUpdateStore = defineStore('update', () => {
   const openUpdate = () => { modalRequest.value += 1 }
 
   return {
-    currentVersion, currentCommitID, currentCommitTime, manifest, checkedAt,
+    currentVersion, currentDisplayVersion, currentCommitID, currentCommitTime, manifest, checkedAt,
     isChecking, checkError, isHandingOff, modalRequest,
-    updateAvailable, targetVersion, releaseNotes, artifactSize, required,
+    updateAvailable, targetVersion, targetDisplayVersion, releaseNotes, artifactSize, required,
     setLocalVersion, applyCheck, openUpdate
   }
 })

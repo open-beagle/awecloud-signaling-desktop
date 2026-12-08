@@ -199,7 +199,7 @@ func TestInternalMacManifestUsesDevChannel(t *testing.T) {
 		now := time.Now().UTC()
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"schema_version": 1, "generated_at": now.Format(time.RFC3339), "expires_at": now.Add(10 * time.Minute).Format(time.RFC3339),
-			"release": map[string]any{"version": "1.0.199", "channel": "dev", "published_at": now.Format(time.RFC3339)},
+			"release": map[string]any{"version": "1.0.199", "display_version": "v1.0.6", "channel": "dev", "published_at": now.Format(time.RFC3339)},
 			"artifacts": map[string]any{
 				"app":       map[string]any{"id": "app", "role": "app", "os": "darwin", "arch": runtime.GOARCH, "package_type": "zip", "filename": "desktop.zip", "download_url": server.URL + "/app", "size": 1, "sha256": digest},
 				"installer": map[string]any{"id": "pkg", "role": "installer", "os": "darwin", "arch": runtime.GOARCH, "package_type": "installer", "filename": "desktop.pkg", "download_url": server.URL + "/pkg", "size": 1, "sha256": digest},
@@ -210,6 +210,7 @@ func TestInternalMacManifestUsesDevChannel(t *testing.T) {
 	manifest, err := FetchPublicManifest(t.Context(), server.URL)
 	require.NoError(t, err)
 	require.Equal(t, "dev", manifest.Release.Channel)
+	require.Equal(t, "1.0.6", manifest.Release.DisplayVersion)
 	require.True(t, EvaluateDesktopUpdate("1.0.198", "", manifest).Available)
 	require.False(t, EvaluateDesktopUpdate("1.0.199", "", manifest).Available)
 	require.False(t, EvaluateDesktopUpdate("1.0.199", "different-commit", manifest).Available)

@@ -9,15 +9,16 @@ if [ "$(uname -s)" != "Darwin" ]; then
     exit 1
 fi
 if [ "${LOCAL_TEST_BUILD:-false}" != "true" ]; then
-    echo "This unsigned installer is only for controlled local testing. Formal distribution requires reviewed version, Developer ID signing and notarization." >&2
+    echo "This script is only for local test builds. Use package-macos-distribution.sh for a reviewed internal release." >&2
     exit 1
 fi
 
 ARCH="$(go env GOARCH)"
 MACH_ARCH="$ARCH"
 if [ "$ARCH" = "amd64" ]; then MACH_ARCH="x86_64"; fi
-BUILD_VERSION="${BUILD_VERSION:-1.0.5-local-bridge}"
-PKG_VERSION="${PKG_VERSION:-1.0.5}"
+FORMAL_VERSION="$(tr -d '\r\n' < version)"
+BUILD_VERSION="${BUILD_VERSION:-${FORMAL_VERSION}-local-bridge}"
+PKG_VERSION="${PKG_VERSION:-${FORMAL_VERSION#v}}"
 APP_ZIP="${1:-$ROOT_DIR/build/bin/awecloud-signaling-desktop.zip}"
 OUTPUT="${2:-$ROOT_DIR/build/bin/signal_desktop-${BUILD_VERSION}-darwin-${ARCH}-local.pkg}"
 if [ ! -f "$APP_ZIP" ] || [ -L "$APP_ZIP" ]; then
@@ -43,7 +44,7 @@ ACTUAL_BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Conten
 ACTUAL_LABEL="$(/usr/libexec/PlistBuddy -c 'Print :SignalBuildLabel' "$APP/Contents/Info.plist")"
 ACTUAL_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")"
 if [ "$ACTUAL_BUILD" != "$PKG_VERSION" ] || [ "$ACTUAL_LABEL" != "$BUILD_VERSION" ] || [ "$ACTUAL_ID" != "com.awecloud.signaling.desktop" ] ||
-   { [ -n "${INTERNAL_BUILD_NUMBER:-}" ] && [ "$ACTUAL_VERSION" != "1.0.5" ]; }; then
+   { [ -n "${INTERNAL_BUILD_NUMBER:-}" ] && [ "$ACTUAL_VERSION" != "${FORMAL_VERSION#v}" ]; }; then
     echo "App identity/version does not match the requested local package" >&2
     exit 1
 fi

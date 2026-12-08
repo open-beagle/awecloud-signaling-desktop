@@ -64,19 +64,9 @@ if [ -n "${INTERNAL_BUILD_NUMBER:-}" ]; then
         echo "Error: INTERNAL_BUILD_NUMBER requires local macOS build and integer > 5" >&2
         exit 1
     fi
-    MACOS_MARKETING_VERSION="1.0.5"
     MACOS_BUNDLE_VERSION="1.0.${INTERNAL_BUILD_NUMBER}"
     BUILD_VERSION="${MACOS_BUNDLE_VERSION}"
     INTERNAL_DEV_BUILD=true
-fi
-
-MACOS_FORMAL_RELEASE=false
-if [ "${RELEASE_ARTIFACTS:-false}" = "true" ] && [ "${LOCAL_TEST_BUILD:-false}" != "true" ] && [[ ",${PLATFORMS:-}," == *",darwin/"* ]]; then
-    MACOS_FORMAL_RELEASE=true
-    if [ -z "${MACOS_APP_SIGNING_IDENTITY:-}" ]; then
-        echo "Error: macOS formal release requires MACOS_APP_SIGNING_IDENTITY" >&2
-        exit 1
-    fi
 fi
 
 GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
@@ -349,6 +339,7 @@ for PLATFORM in "${PLATFORM_ARRAY[@]}"; do
     fi
     # 注入版本信息到 version 包
     LDFLAGS="${LDFLAGS} -X 'github.com/open-beagle/awecloud-signaling-desktop/internal/version.Version=${BUILD_VERSION}'"
+    LDFLAGS="${LDFLAGS} -X 'github.com/open-beagle/awecloud-signaling-desktop/internal/version.MarketingVersion=${MACOS_MARKETING_VERSION}'"
     LDFLAGS="${LDFLAGS} -X 'github.com/open-beagle/awecloud-signaling-desktop/internal/version.GitCommit=${GIT_COMMIT}'"
     LDFLAGS="${LDFLAGS} -X 'github.com/open-beagle/awecloud-signaling-desktop/internal/version.BuildTime=${COMMIT_TIME}'"
     LDFLAGS="${LDFLAGS} -X 'github.com/open-beagle/awecloud-signaling-desktop/internal/version.BuildNumber=${BUILD_NUMBER}'"
@@ -445,33 +436,20 @@ EOF
             BRIDGE_RESOURCES="${OUTPUT_DIR}/${APP_BUNDLE_NAME}/Contents/Resources/https-bridge"
             mkdir -p "${BRIDGE_RESOURCES}"
             bash "./scripts/build-macos-https-bridge.sh" "${BRIDGE_RESOURCES}/com.open-beagle.signal-https-bridge" > /dev/null
-            if [ "$MACOS_FORMAL_RELEASE" = true ]; then
-                codesign --force --options runtime --timestamp --sign "$MACOS_APP_SIGNING_IDENTITY" "${BRIDGE_RESOURCES}/com.open-beagle.signal-https-bridge"
-            else
-                codesign --force --sign - "${BRIDGE_RESOURCES}/com.open-beagle.signal-https-bridge"
-            fi
+            codesign --force --sign - "${BRIDGE_RESOURCES}/com.open-beagle.signal-https-bridge"
             cp "./packaging/macos/com.open-beagle.signal-https-bridge.plist" "${BRIDGE_RESOURCES}/com.open-beagle.signal-https-bridge.plist"
             install -m 0755 "./packaging/macos/repair-https-bridge.sh" "${BRIDGE_RESOURCES}/repair-https-bridge.sh"
 
             MAC_UPDATER="${OUTPUT_DIR}/${APP_BUNDLE_NAME}/Contents/Resources/signal-mac-updater"
             go build -trimpath -ldflags "-w -s -X github.com/open-beagle/awecloud-signaling-desktop/internal/version.InternalDevBuild=${INTERNAL_DEV_BUILD}" -o "${MAC_UPDATER}" ./cmd/macupdater
-            if [ "$MACOS_FORMAL_RELEASE" = true ]; then
-                codesign --force --options runtime --timestamp --sign "$MACOS_APP_SIGNING_IDENTITY" "${MAC_UPDATER}"
-            else
-                codesign --force --sign - "${MAC_UPDATER}"
-            fi
+            codesign --force --sign - "${MAC_UPDATER}"
             
             # 创建 PkgInfo 文件
             echo -n "APPL????" > "${OUTPUT_DIR}/${APP_BUNDLE_NAME}/Contents/PkgInfo"
             
-            # Sign nested code first, then the enclosing App. Never silently
-            # downgrade a formal distribution to ad-hoc signing.
-            if [ "$MACOS_FORMAL_RELEASE" = true ]; then
-                codesign --force --options runtime --timestamp --sign "$MACOS_APP_SIGNING_IDENTITY" "${OUTPUT_DIR}/${APP_BUNDLE_NAME}"
-            else
-                echo -e "${YELLOW}Applying local ad-hoc signature...${NC}"
-                codesign --force --sign - "${OUTPUT_DIR}/${APP_BUNDLE_NAME}"
-            fi
+            # Ad-hoc signatures check code integrity, not publisher identity.
+            echo -e "${YELLOW}Applying ad-hoc signature (not notarized)...${NC}"
+            codesign --force --sign - "${OUTPUT_DIR}/${APP_BUNDLE_NAME}"
             codesign --verify --deep --strict "${OUTPUT_DIR}/${APP_BUNDLE_NAME}"
 
             # 使用 pushd/popd 替代 cd 来避免目录切换问题

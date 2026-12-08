@@ -1,7 +1,7 @@
 //go:build darwin
 
 // The per-user coordinator stays alive while Installer replaces the App bundle.
-// It never elevates itself or installs files: the signed macOS Installer owns
+// It never elevates itself or installs files: the macOS Installer owns
 // the administrator authorization and the package's pre/post-install scripts.
 package main
 
@@ -20,7 +20,7 @@ func main() {
 	sha := flag.String("sha256", "", "expected package digest")
 	version := flag.String("version", "", "target version")
 	oldVersion := flag.String("old-version", "", "previous version")
-	team := flag.String("team", "", "existing Apple team ID")
+	team := flag.String("team", "", "current distribution identity")
 	oldPID := flag.Int("old-pid", 0, "Desktop process to wait for")
 	readyFD := flag.Uint("ready-fd", 0, "private parent readiness descriptor")
 	flag.Parse()
@@ -98,7 +98,7 @@ func run(pkg, sha, version, oldVersion, team string, oldPID int, readyFD uint) e
 				time.Sleep(2 * time.Second)
 			}
 			// Only relaunch if the previous APP and its receipt are still valid.
-			// A partial installation is left for the signed recovery procedure.
+			// A partial installation is left for the controlled recovery procedure.
 			if macupdate.VerifyInstalled(oldVersion, team) == nil {
 				_ = macupdate.LaunchApp()
 			}

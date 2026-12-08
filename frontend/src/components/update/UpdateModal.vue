@@ -2,7 +2,7 @@
   <el-dialog
     v-model="dialogVisible"
     class="update-dialog"
-    :title="`更新到 Beagle Signal ${formatVersion(targetVersion)}`"
+    :title="`更新到 Beagle Signal ${formatVersion(targetDisplayVersion || targetVersion)}`"
     width="560px"
     :close-on-click-modal="!required && !handingOff"
     :close-on-press-escape="!required && !handingOff"
@@ -12,19 +12,21 @@
 
     <div class="version-flow">
       <div class="version-block">
-        <span>当前版本</span><strong>{{ formatVersion(currentVersion) }}</strong>
+        <span>当前版本</span><strong>{{ formatVersion(currentDisplayVersion || currentVersion) }}</strong>
+        <small v-if="currentDisplayVersion && currentDisplayVersion.replace(/^v/, '') !== currentVersion">内测构建 {{ currentVersion }}</small>
         <small>{{ shortCommit(currentCommitId) }} · {{ formatTime(currentCommitTime) }}</small>
       </div>
       <el-icon class="version-arrow"><Right /></el-icon>
       <div class="version-block target">
-        <span>线上版本</span><strong>{{ formatVersion(targetVersion) }}</strong>
+        <span>{{ channel === 'dev' ? '内测版本' : '线上版本' }}</span><strong>{{ formatVersion(targetDisplayVersion || targetVersion) }}</strong>
+        <small v-if="targetDisplayVersion && targetDisplayVersion.replace(/^v/, '') !== targetVersion">内测构建 {{ targetVersion }}</small>
         <small>{{ shortCommit(targetCommitId) }} · {{ formatTime(targetCommitTime) }}</small>
       </div>
     </div>
 
     <div class="meta">
       <span>安装包 {{ formattedSize }}</span>
-      <span>{{ required ? '必须升级' : '稳定通道' }}</span>
+      <span>{{ required ? '必须升级' : channel === 'dev' ? '内测通道' : channel === 'stable' ? '稳定通道' : '通道待确认' }}</span>
     </div>
 
     <template v-if="handingOff">
@@ -56,7 +58,10 @@ import { Loading, Right } from '@element-plus/icons-vue'
 
 const props = defineProps<{
   currentVersion: string
+  currentDisplayVersion?: string
   targetVersion?: string
+  targetDisplayVersion?: string
+  channel?: string
   currentCommitId?: string
   currentCommitTime?: string
   targetCommitId?: string

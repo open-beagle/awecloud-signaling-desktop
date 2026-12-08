@@ -685,27 +685,30 @@ func (a *App) GetConfig() *config.Config {
 }
 
 type VersionInfo struct {
-	Version     string `json:"version"`
-	GitCommit   string `json:"gitCommit"`
-	CommitTime  string `json:"commitTime"`
-	BuildNumber string `json:"buildNumber"`
+	Version          string `json:"version"`
+	MarketingVersion string `json:"marketingVersion"`
+	GitCommit        string `json:"gitCommit"`
+	CommitTime       string `json:"commitTime"`
+	BuildNumber      string `json:"buildNumber"`
 }
 
 func (a *App) GetVersion() *VersionInfo {
 	return &VersionInfo{
-		Version:     appVersion.Version,
-		GitCommit:   appVersion.GitCommit,
-		CommitTime:  appVersion.BuildTime,
-		BuildNumber: appVersion.BuildNumber,
+		Version:          appVersion.Version,
+		MarketingVersion: appVersion.MarketingVersion,
+		GitCommit:        appVersion.GitCommit,
+		CommitTime:       appVersion.BuildTime,
+		BuildNumber:      appVersion.BuildNumber,
 	}
 }
 
 type DesktopUpdateState struct {
-	CurrentVersion    string                   `json:"current_version"`
-	CurrentCommitID   string                   `json:"current_commit_id"`
-	CurrentCommitTime string                   `json:"current_commit_time"`
-	CheckedAt         string                   `json:"checked_at"`
-	Manifest          *launcher.PublicManifest `json:"manifest"`
+	CurrentVersion        string                   `json:"current_version"`
+	CurrentDisplayVersion string                   `json:"current_display_version"`
+	CurrentCommitID       string                   `json:"current_commit_id"`
+	CurrentCommitTime     string                   `json:"current_commit_time"`
+	CheckedAt             string                   `json:"checked_at"`
+	Manifest              *launcher.PublicManifest `json:"manifest"`
 }
 
 func (a *App) CheckDesktopUpdate() (*DesktopUpdateState, error) {
@@ -727,7 +730,8 @@ func (a *App) CheckDesktopUpdate() (*DesktopUpdateState, error) {
 	log.Printf("[Updater] Desktop manifest checked: current=%s@%s target=%s@%s available=%v", appVersion.Version, appVersion.GitCommit, manifest.Release.Version, manifest.Release.CommitID, manifest.Update.Available)
 	return &DesktopUpdateState{
 		CurrentVersion: appVersion.Version, CurrentCommitID: appVersion.GitCommit,
-		CurrentCommitTime: appVersion.BuildTime, CheckedAt: a.updateCheckedAt.Format(time.RFC3339), Manifest: manifest,
+		CurrentDisplayVersion: appVersion.MarketingVersion,
+		CurrentCommitTime:     appVersion.BuildTime, CheckedAt: a.updateCheckedAt.Format(time.RFC3339), Manifest: manifest,
 	}, nil
 }
 

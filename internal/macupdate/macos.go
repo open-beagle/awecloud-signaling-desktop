@@ -27,6 +27,7 @@ const coordinatorExecutable = AppPath + "/Contents/Resources/signal-mac-updater"
 const installerApp = "/System/Library/CoreServices/Installer.app"
 const helperPath = "/Library/PrivilegedHelperTools/com.open-beagle.signal-https-bridge"
 const internalTeam = "INTERNAL"
+const unsignedTeam = "UNSIGNED"
 const internalReceipt = "com.open-beagle.signal-desktop.local-bridge"
 const formalReceipt = "com.open-beagle.signal-desktop"
 
@@ -41,7 +42,7 @@ func CurrentTeam() (string, error) {
 	}
 	current, err = filepath.EvalSymlinks(current)
 	if err != nil || filepath.Clean(current) != appExecutable {
-		return "", errors.New("请先安装正式签名的 Signal Desktop 完整安装包")
+		return "", errors.New("请先安装 Signal Desktop 完整安装包")
 	}
 	if version.IsInternalDevBuild() {
 		if err := verifyAdHocCode(AppPath); err != nil {
@@ -57,16 +58,21 @@ func CurrentTeam() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("无法读取当前 APP 签名: %w", err)
 	}
+	if strings.Contains(string(output), "Signature=adhoc") {
+		return unsignedTeam, nil
+	}
 	match := teamPattern.FindSubmatch(output)
 	if len(match) != 2 || !strings.Contains(string(output), "Authority=Developer ID Application:") {
-		return "", errors.New("当前 APP 尚未使用 Developer ID 正式签名")
+		return "", errors.New("当前 APP 的代码签名类型不受支持")
 	}
 	return string(match[1]), nil
 }
 
 func VerifyPackage(path, digest, team string) error {
-	if team == internalTeam && !version.IsInternalDevBuild() || team != internalTeam && !teamIDPattern.MatchString(team) {
-		return errors.New("invalid Apple team")
+	if team == internalTeam && !version.IsInternalDevBuild() ||
+		team == unsignedTeam && version.IsInternalDevBuild() ||
+		team != internalTeam && team != unsignedTeam && !teamIDPattern.MatchString(team) {
+		return errors.New("invalid distribution identity")
 	}
 	if len(digest) != 64 {
 		return errors.New("invalid package digest")
@@ -94,9 +100,9 @@ func VerifyPackage(path, digest, team string) error {
 	if !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), digest) {
 		return errors.New("installer SHA-256 mismatch")
 	}
-	if team == internalTeam {
-		// Internal manifests are trusted only through the configured control-plane
-		// origin; SHA-256 is integrity, not independent publisher authentication.
+	if team == internalTeam || team == unsignedTeam {
+		// Manifest origin and SHA-256 provide integrity, not independent
+		// publisher authentication for an unsigned internal distribution.
 		return nil
 	}
 	output, err := exec.Command("/usr/sbin/pkgutil", "--check-signature", path).CombinedOutput()
@@ -180,9 +186,13 @@ func VerifyInstalled(version, team string) error {
 	if err != nil || actual != version {
 		return fmt.Errorf("installed version not ready: %s", actual)
 	}
-	if team == internalTeam {
+	if team == internalTeam || team == unsignedTeam {
 		if !versionInternal() {
-			return errors.New("internal install verification is disabled")
+			if team != unsignedTeam {
+				return errors.New("internal install verification is disabled")
+			}
+		} else if team != internalTeam {
+			return errors.New("unsigned stable verification is disabled for dev builds")
 		}
 		if err := verifyAdHocCode(AppPath); err != nil {
 			return err
@@ -212,7 +222,7 @@ func VerifyInstalled(version, team string) error {
 	if err != nil {
 		return fmt.Errorf("installed HTTPS helper signature invalid: %s: %w", output, err)
 	}
-	if team == internalTeam {
+	if team == internalTeam || team == unsignedTeam {
 		if err := verifyAdHocCode(helperPath); err != nil {
 			return err
 		}

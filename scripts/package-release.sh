@@ -7,7 +7,7 @@ PUBLISH_DIR="${ROOT_DIR}/build/publish"
 VERSION="${BUILD_VERSION:?BUILD_VERSION is required}"
 BASE_URL="${ARTIFACT_BASE_URL:?ARTIFACT_BASE_URL is required}"
 
-# Mac's in-App update button uses the complete signed/notarized PKG. Keep
+# Mac's in-App update button uses the complete PKG. Keep
 # publishing closed until the coordinator handoff and restart are verified.
 if [ "${MACOS_PKG_UPDATE_READY:-false}" != "true" ]; then
     echo "macOS PKG update, authorization and restart are not yet verified; refusing to publish Desktop release artifacts." >&2
@@ -46,7 +46,7 @@ for spec in "${specs[@]}"; do
 done
 
 jq -n --arg published_at "${PUBLISHED_AT}" --arg commit_date "${PUBLISHED_AT}" --arg version "${VERSION}" --arg commit "${COMMIT}" --argjson artifacts "${artifacts}" \
-  '{schema_version:1,published_at:$published_at,release:{component:"desktop",version:$version,commit_id:$commit,commit_date:$commit_date,channel:"stable",release_notes:("Desktop build "+$commit),min_supported_version:""},artifacts:$artifacts}' \
+  '{schema_version:1,published_at:$published_at,release:{component:"desktop",version:$version,display_version:$version,commit_id:$commit,commit_date:$commit_date,channel:"stable",release_notes:("Desktop build "+$commit),min_supported_version:""},artifacts:$artifacts}' \
   > "${PUBLISH_DIR}/updater/releases/desktop/latest.json"
 jq -n --arg generated_at "${PUBLISHED_AT}" --arg base "${BASE_URL}" \
   '{schema_version:1,generated_at:$generated_at,manifests:[$base+"/updater/releases/agent/latest.json",$base+"/updater/releases/endpoint/latest.json",$base+"/updater/releases/desktop/latest.json"]}' \

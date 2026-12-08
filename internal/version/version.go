@@ -7,10 +7,13 @@ import (
 
 var (
 	// 这些变量在编译时通过 -ldflags 注入
-	Version     = "dev"
-	GitCommit   = "unknown"
-	BuildTime   = "unknown"
-	BuildNumber = "0"
+	Version = "dev"
+	// MarketingVersion is for display only. Version remains the monotonic
+	// installer/manifest version used by update checks.
+	MarketingVersion = ""
+	GitCommit        = "unknown"
+	BuildTime        = "unknown"
+	BuildNumber      = "0"
 	// Only local macOS builds explicitly compiled with this marker may use
 	// unsigned internal installer updates. Never read it from runtime config.
 	InternalDevBuild = "false"

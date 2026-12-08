@@ -101,7 +101,10 @@
         <UpdateModal
           ref="updateModalRef"
           :current-version="updateStore.currentVersion"
+          :current-display-version="updateStore.currentDisplayVersion"
           :target-version="updateStore.targetVersion"
+          :target-display-version="updateStore.targetDisplayVersion"
+          :channel="updateStore.manifest?.release.channel"
           :release-notes="updateStore.releaseNotes"
           :artifact-size="updateStore.artifactSize"
           :required="updateStore.required"
@@ -164,8 +167,10 @@ const isMacDesktop = navigator.userAgent.includes('Mac')
 const resourceCatalog = useResourceCatalog()
 const updateModalRef = ref<InstanceType<typeof UpdateModal> | null>(null)
 const displayVersion = computed(() => {
-  const version = updateStore.currentVersion || '-'
-  return version === '-' || version.startsWith('v') ? version : `v${version}`
+  const version = updateStore.currentDisplayVersion || updateStore.currentVersion || '-'
+  const label = version === '-' || version.startsWith('v') ? version : `v${version}`
+  const build = updateStore.currentVersion
+  return build && build !== version && build !== version.replace(/^v/, '') ? `${label} · 内测构建 ${build}` : label
 })
 const shortCommit = (value: string) => value ? value.slice(0, 8) : '-'
 const formatCommitTime = (value: string) => {
@@ -200,9 +205,10 @@ const handleRequestUpdate = async () => {
     await checkDesktopUpdate()
     if (updateStore.checkError) throw new Error(updateStore.checkError)
     const manifest = updateStore.manifest
+    if (!manifest) throw new Error('未获取到有效的 Desktop 更新清单')
     const artifact = isMacDesktop
-      ? manifest?.artifacts?.installer
-      : manifest?.artifacts?.app
+      ? manifest.artifacts?.installer
+      : manifest.artifacts?.app
     if (!artifact) throw new Error(isMacDesktop
       ? '尚无可用的 Mac 完整安装包；当前 APP 不会退出'
       : '没有可用的 Desktop 更新制品')
@@ -325,7 +331,7 @@ onMounted(async () => {
   domainsTimer = window.setInterval(loadDomains, 30000)
   try {
     const version = await GetVersion()
-    if (version) updateStore.setLocalVersion(version.version, version.gitCommit, version.commitTime)
+    if (version) updateStore.setLocalVersion(version.version, version.gitCommit, version.commitTime, (version as any).marketingVersion || '')
   } catch (error) {
     console.error('Failed to load local Desktop version:', error)
   }
