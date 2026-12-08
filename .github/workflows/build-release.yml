@@ -8,6 +8,11 @@ on:
     branches:
       - release-v*
   workflow_dispatch:
+    inputs:
+      build_number:
+        description: "Internal Mac build number when dispatched from dev; leave empty for stable release"
+        required: false
+        type: number
 
 concurrency:
   group: desktop-artifact-catalog
@@ -16,6 +21,7 @@ concurrency:
 jobs:
   read-version:
     name: Read Version
+    if: startsWith(github.ref, 'refs/heads/release-v')
     runs-on: ubuntu-latest
     outputs:
       BUILD_VERSION: ${{ steps.version.outputs.BUILD_VERSION }}
@@ -31,6 +37,7 @@ jobs:
 
   build-desktop:
     name: Build Desktop (Linux/Windows)
+    if: startsWith(github.ref, 'refs/heads/release-v')
     runs-on: ubuntu-latest
     needs: read-version
     steps:
@@ -89,6 +96,7 @@ jobs:
 
   build-desktop-mac:
     name: Build Desktop (macOS)
+    if: startsWith(github.ref, 'refs/heads/release-v')
     runs-on: macos-latest
     needs: read-version
     steps:
@@ -146,6 +154,7 @@ jobs:
 
   upload-to-s3:
     name: Upload to S3
+    if: startsWith(github.ref, 'refs/heads/release-v')
     runs-on: ubuntu-latest
     needs: [read-version, build-desktop, build-desktop-mac]
     steps:
@@ -215,3 +224,127 @@ jobs:
             echo "- Artifacts: 8 (Windows/Linux App + Launcher; macOS App + unsigned, not notarized Installer)"
             echo "- Server registration: use Platform > System Configuration > Sync artifacts and versions"
           } >> "${GITHUB_STEP_SUMMARY}"
+
+  build-internal-mac:
+    name: Build Internal macOS Desktop
+    if: github.ref == 'refs/heads/dev' && inputs.build_number > 201
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, amd64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Validate internal version
+        env:
+          INTERNAL_BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          set -euo pipefail
+          [[ "$INTERNAL_BUILD_NUMBER" =~ ^[0-9]+$ ]] && [ "$INTERNAL_BUILD_NUMBER" -gt 201 ]
+          [[ "$(tr -d '\r\n' < version)" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+      - name: Create Desktop environment
+        env:
+          SIGNALING_ADDRESS: ${{ secrets.SIGNALING_ADDRESS }}
+        run: |
+          set -euo pipefail
+          test -n "$SIGNALING_ADDRESS"
+          umask 077
+          printf 'SIGNALING_ADDRESS=%s\n' "$SIGNALING_ADDRESS" > .env
+      - name: Build complete internal installer
+        env:
+          INTERNAL_BUILD_NUMBER: ${{ inputs.build_number }}
+          ARCH: ${{ matrix.arch }}
+        run: bash scripts/build-macos-internal-update.sh "$INTERNAL_BUILD_NUMBER" "$ARCH"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-internal-${{ matrix.arch }}
+          path: |
+            build/bin/*-internal.zip
+            build/bin/*-internal-unsigned.pkg
+          retention-days: 7
+      - name: Remove Desktop environment
+        if: always()
+        run: rm -f .env
+
+  publish-internal-mac:
+    name: Publish Internal macOS Desktop
+    needs: build-internal-mac
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-internal-*
+          path: artifacts
+          merge-multiple: true
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - name: Setup MinIO Client
+        run: |
+          go install github.com/minio/mc@latest
+          sudo cp "$(go env GOPATH)/bin/mc" /usr/local/bin/mc
+      - name: Publish immutable dev build and catalog entry
+        env:
+          INTERNAL_BUILD_NUMBER: ${{ inputs.build_number }}
+          S3_ENDPOINT_ALIYUN: ${{ secrets.S3_ENDPOINT_ALIYUN }}
+          S3_ACCESS_KEY_ALIYUN: ${{ secrets.S3_ACCESS_KEY_ALIYUN }}
+          S3_SECRET_KEY_ALIYUN: ${{ secrets.S3_SECRET_KEY_ALIYUN }}
+        run: |
+          set -euo pipefail
+          version="1.0.${INTERNAL_BUILD_NUMBER}"
+          display_version="$(tr -d '\r\n' < version)"
+          base="https://cache.verdantflare.ai/vscode/awecloud-signaling"
+          remote="aliyun/vscode/awecloud-signaling"
+          mc alias set aliyun --api=S3v4 "$S3_ENDPOINT_ALIYUN" "$S3_ACCESS_KEY_ALIYUN" "$S3_SECRET_KEY_ALIYUN"
+          mc mb -p aliyun/vscode
+          for arch in arm64 amd64; do
+            for suffix in internal.zip internal-unsigned.pkg; do
+              if [ "$suffix" = internal.zip ]; then role=app; else role=installer; fi
+              name="signal_desktop-${version}-darwin-${arch}-${suffix}"
+              test -f "artifacts/$name"
+              if mc stat "$remote/desktop/artifacts/darwin/$arch/$role/$version/$name" >/dev/null 2>&1; then
+                echo "Published artifact already exists: $name" >&2
+                exit 1
+              fi
+            done
+          done
+          manifest_key="updater/releases/desktop/dev-${version}.json"
+          if mc stat "$remote/$manifest_key" >/dev/null 2>&1; then
+            echo "Published release manifest already exists: $manifest_key" >&2
+            exit 1
+          fi
+          artifacts_json='[]'
+          for arch in arm64 amd64; do
+            for suffix in internal.zip internal-unsigned.pkg; do
+              if [ "$suffix" = internal.zip ]; then role=app; kind=zip; else role=installer; kind=installer; fi
+              name="signal_desktop-${version}-darwin-${arch}-${suffix}"
+              source="artifacts/$name"
+              key="desktop/artifacts/darwin/$arch/$role/$version/$name"
+              sha="$(sha256sum "$source" | awk '{print $1}')"
+              size="$(stat -c %s "$source")"
+              item="$(jq -n --arg arch "$arch" --arg role "$role" --arg kind "$kind" --arg name "$name" --arg url "$base/$key" --arg sha "$sha" --argjson size "$size" '{os:"darwin",arch:$arch,role:$role,package_type:$kind,filename:$name,download_url:$url,size:$size,sha256:$sha}')"
+              artifacts_json="$(jq -c --argjson item "$item" '. + [$item]' <<< "$artifacts_json")"
+              mc cp "$source" "$remote/$key"
+            done
+          done
+          published_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          commit_date="$(git show -s --format=%cI HEAD)"
+          jq -n --arg published_at "$published_at" --arg commit_date "$commit_date" --arg version "v$version" --arg display_version "$display_version" --arg commit "$GITHUB_SHA" --argjson artifacts "$artifacts_json" \
+            '{schema_version:1,published_at:$published_at,release:{component:"desktop",version:$version,display_version:$display_version,commit_id:$commit,commit_date:$commit_date,channel:"dev",release_notes:("Internal Desktop "+$display_version+" build "+$version),min_supported_version:""},artifacts:$artifacts}' > release.json
+          mc cp release.json "$remote/$manifest_key"
+          mc cat "$remote/updater/catalog.json" > catalog.json
+          jq --arg url "$base/$manifest_key" --arg now "$published_at" '.generated_at=$now | .manifests=((.manifests + [$url]) | unique)' catalog.json > catalog-next.json
+          mc cp catalog-next.json "$remote/updater/catalog.json"
+          echo "Dev installer manifest: $base/$manifest_key" >> "$GITHUB_STEP_SUMMARY"
+          echo "Sync the Server updater catalog before expecting the Desktop public manifest to change." >> "$GITHUB_STEP_SUMMARY"
