@@ -136,6 +136,7 @@ jobs:
           BUILD_VERSION: ${{ needs.read-version.outputs.BUILD_VERSION }}
         run: |
           set -euo pipefail
+          bash ./scripts/test-macos-pkg-activation.sh
           bash ./scripts/package-macos-distribution.sh arm64
           bash ./scripts/package-macos-distribution.sh amd64
 

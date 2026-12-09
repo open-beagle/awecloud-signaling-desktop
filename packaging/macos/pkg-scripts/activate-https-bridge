@@ -1,0 +1,24 @@
+#!/bin/bash
+# Sourced by postinstall. Keep an already registered job in launchd: bootout
+# followed by bootstrap races socket release and can fail an otherwise valid PKG.
+activate_https_bridge() {
+    local label="$1" plist="$2" attempt bootstrap_error
+    if launchctl print "system/$label" >/dev/null 2>&1; then
+        if ! launchctl kickstart -k "system/$label"; then
+            echo "Could not restart the installed HTTPS bridge." >&2
+            return 1
+        fi
+    else
+        for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if bootstrap_error="$(launchctl bootstrap system "$plist" 2>&1)"; then
+                break
+            fi
+            if [ "$attempt" -eq 10 ]; then
+                echo "Could not register HTTPS bridge after 10 attempts: $bootstrap_error" >&2
+                return 1
+            fi
+            sleep 0.5
+        done
+    fi
+    launchctl print "system/$label" >/dev/null
+}

@@ -90,7 +90,7 @@ bash -n "$RECOVERY"
 RECOVERY_DIR="$WORK_DIR/payload/Library/Application Support/Signal Desktop/Recovery"
 mkdir -p "$RECOVERY_DIR"
 install -m 0755 "$RECOVERY" "$RECOVERY_DIR/restore-macos-local-installer-backup.sh"
-for script in packaging/macos/pkg-scripts/preinstall packaging/macos/pkg-scripts/postinstall; do
+for script in packaging/macos/pkg-scripts/preinstall packaging/macos/pkg-scripts/postinstall packaging/macos/pkg-scripts/activate-https-bridge; do
     bash -n "$script"
 done
 

@@ -37,24 +37,6 @@ chmod 0755 "$RECOVERY"
 bash -n "$RECOVERY"
 codesign --verify --strict "$TARGET"
 plutil -lint "$PLIST"
-if launchctl print "system/$LABEL" >/dev/null 2>&1; then
-    launchctl bootout "system/$LABEL"
-fi
-# bootout returns before launchd has necessarily removed the old job and
-# released its socket. An immediate bootstrap can fail with EBUSY (reported
-# by launchctl as I/O error), leaving the package only partly installed.
-bootstrapped=false
-for attempt in 1 2 3 4 5 6 7 8 9 10; do
-    if bootstrap_error="$(launchctl bootstrap system "$PLIST" 2>&1)"; then
-        bootstrapped=true
-        break
-    fi
-    if [ "$attempt" -eq 10 ]; then
-        echo "Could not register HTTPS bridge after 10 attempts: $bootstrap_error" >&2
-        exit 1
-    fi
-    sleep 0.5
-done
-[ "$bootstrapped" = true ]
-launchctl print "system/$LABEL" >/dev/null
+. "$(dirname "$0")/activate-https-bridge"
+activate_https_bridge "$LABEL" "$PLIST"
 echo "Signal HTTPS helper installed; Desktop runs as an ordinary user."
