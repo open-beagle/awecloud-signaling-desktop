@@ -45,7 +45,7 @@ if "%GOARCH%"=="" set GOARCH=amd64
 set OUTPUT_DIR=.\build\bin
 
 echo ========================================
-echo AWECloud Signaling Desktop Builder
+echo VerdantFlare Signal Desktop Builder
 echo ========================================
 echo.
 echo Version:      %BUILD_VERSION%
@@ -263,12 +263,12 @@ echo                 },
 echo                 "info": {
 echo                     "0409": {
 echo                         "CompanyName": "AWECloud",
-echo                         "FileDescription": "AWECloud Signaling Desktop",
+echo                         "FileDescription": "VerdantFlare Signal",
 echo                         "FileVersion": "%BUILD_VERSION%",
 echo                         "InternalName": "awecloud-signaling-desktop",
 echo                         "LegalCopyright": "Copyright © 2025 AWECloud. All rights reserved.",
 echo                         "OriginalFilename": "awecloud-signaling-desktop.exe",
-echo                         "ProductName": "Signaling Desktop",
+echo                         "ProductName": "VerdantFlare Signal",
 echo                         "ProductVersion": "%BUILD_VERSION%"
 echo                     }
 echo                 }

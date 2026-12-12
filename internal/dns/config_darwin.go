@@ -10,7 +10,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/open-beagle/awecloud-signaling-desktop/internal/privilege"
+	"github.com/open-beagle/awecloud-signaling-desktop/internal/dnshelper"
 )
 
 const resolverDir = "/etc/resolver"
@@ -67,7 +67,10 @@ func ConfigureSystemDNSWithHosts(suffix string, listenIP string, port int, entri
 }
 
 // ConfigureSystemDNSWithHostsAndDomains 一次性写入私有后缀与公网加速域名的 /etc/resolver/<name> 文件（不写 /etc/hosts）
-func ConfigureSystemDNSWithHostsAndDomains(suffix string, _ string, port int, _ []ManagedHostEntry, acceleratedDomains []string, allowElevation bool, _ bool) error {
+func ConfigureSystemDNSWithHostsAndDomains(suffix string, _ string, port int, _ []ManagedHostEntry, acceleratedDomains []string, _ bool, _ bool) error {
+	if port != RecommendedPort() {
+		return fmt.Errorf("DNS 辅助服务只支持本机端口 %d", RecommendedPort())
+	}
 	label := strings.TrimPrefix(NormalizeManagedSuffix(suffix), ".")
 	targets := []string{label}
 	if label != resolverFile {
@@ -87,17 +90,8 @@ func ConfigureSystemDNSWithHostsAndDomains(suffix string, _ string, port int, _ 
 	if len(missing) == 0 {
 		return nil
 	}
-	if !allowElevation {
-		return fmt.Errorf("macOS resolver 尚未配置完成 (%d 个待写入)", len(missing))
-	}
-
-	cmds := make([]string, 0, len(missing)+1)
-	cmds = append(cmds, fmt.Sprintf("mkdir -p %s", resolverDir))
-	for _, p := range missing {
-		cmds = append(cmds, fmt.Sprintf("printf '%%s' '%s' > %s", content, p))
-	}
-	if _, err := privilege.RunWithPrivilege(strings.Join(cmds, " && ")); err != nil {
-		return fmt.Errorf("写入 macOS resolver 失败（需要管理员权限）: %w", err)
+	if err := dnshelper.Send(dnshelper.Request{Action: "sync", Names: targets}); err != nil {
+		return fmt.Errorf("macOS resolver 尚未配置完成 (%d 个待写入): %w", len(missing), err)
 	}
 
 	log.Printf("[DNS] macOS DNS 配置已写入 %d 个 resolver 文件 (port=%d)", len(missing), port)
@@ -141,7 +135,10 @@ func ConfigureSystemDNS(port int) error {
 }
 
 // ConfigureSystemDNSForSuffix 按动态品牌后缀写入 macOS /etc/resolver/<label>
-func ConfigureSystemDNSForSuffix(suffix string, _ string, port int, allowElevation bool, _ bool) error {
+func ConfigureSystemDNSForSuffix(suffix string, _ string, port int, _ bool, _ bool) error {
+	if port != RecommendedPort() {
+		return fmt.Errorf("DNS 辅助服务只支持本机端口 %d", RecommendedPort())
+	}
 	label := strings.TrimPrefix(NormalizeManagedSuffix(suffix), ".")
 	content := macOSResolverContent(port)
 	resolverPath := filepath.Join(resolverDir, label)
@@ -149,15 +146,8 @@ func ConfigureSystemDNSForSuffix(suffix string, _ string, port int, allowElevati
 	if existing, err := os.ReadFile(resolverPath); err == nil && string(existing) == content {
 		return nil
 	}
-	if !allowElevation {
-		return fmt.Errorf("resolver %s 尚未配置", resolverPath)
-	}
-
-	// 通过 osascript 提权创建目录和写入文件
-	cmd := fmt.Sprintf("mkdir -p %s && printf '%%s' '%s' > %s",
-		resolverDir, content, resolverPath)
-	if _, err := privilege.RunWithPrivilege(cmd); err != nil {
-		return fmt.Errorf("创建 %s 失败（需要管理员权限）: %w", resolverPath, err)
+	if err := dnshelper.Send(dnshelper.Request{Action: "sync", Names: []string{label}}); err != nil {
+		return fmt.Errorf("创建 %s 失败: %w", resolverPath, err)
 	}
 
 	log.Printf("[DNS] macOS DNS 配置已写入: %s (port=%d)", resolverPath, port)
@@ -198,13 +188,13 @@ func CleanupSystemDNS() error {
 		return nil
 	}
 
-	quoted := make([]string, 0, len(toRemove))
-	for _, path := range toRemove {
-		quoted = append(quoted, quoteShellArg(path))
-	}
-	cmd := "rm -f " + strings.Join(quoted, " ")
-	if _, err := privilege.RunWithPrivilege(cmd); err != nil {
+	if err := dnshelper.Send(dnshelper.Request{Action: "clear"}); err != nil {
 		return fmt.Errorf("删除 macOS resolver 文件失败: %w", err)
+	}
+	for _, path := range toRemove {
+		if _, err := os.Lstat(path); err == nil {
+			return fmt.Errorf("仍有未纳入辅助服务的受管 resolver: %s", filepath.Base(path))
+		}
 	}
 
 	log.Printf("[DNS] macOS DNS 配置已清理 (%d 个文件)", len(toRemove))
@@ -213,8 +203,4 @@ func CleanupSystemDNS() error {
 
 func safeManagedResolverName(name string) bool {
 	return managedSuffixLabelRegexp.MatchString(name) || managedFQDNRegexp.MatchString(name)
-}
-
-func quoteShellArg(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }

@@ -43,12 +43,12 @@
         <div class="icon" aria-hidden="true">⌕</div>
         <div class="description">
           <strong>精确域名解析</strong>
-          <small>只把已授权 Web 域名交给本机 DNS；写入或更新 macOS resolver 时需要管理员授权。</small>
+          <small>只把已授权 Web 域名交给本机 DNS；完整安装包授权一次后，正常启停不再请求管理员密码。</small>
           <small v-if="dnsStatus?.reason && !dnsStatus.ready" class="reason">{{ dnsStatus.reason }}</small>
         </div>
         <div class="permission-state">
           <span class="status" :class="{ ready: dnsAuthorized }">{{ dnsText }}</span>
-          <el-button v-if="dnsNeedsAuthorization" type="primary" :disabled="!!busy" :loading="busy === 'dns'" @click="handleDNS">启用并授权</el-button>
+          <el-button v-if="dnsNeedsAuthorization" type="primary" :disabled="!!busy" :loading="busy === 'dns'" @click="handleDNS">启用解析</el-button>
         </div>
       </div>
     </div>
@@ -151,11 +151,6 @@ const handleBridge = async () => {
 }
 
 const handleDNS = async () => {
-  try {
-    await ElMessageBox.confirm('macOS 将显示管理员授权窗口，仅写入当前账号受管域名的 resolver。资源列表变化后可能需要再次授权。', '启用精确域名解析', {
-      confirmButtonText: '继续授权', cancelButtonText: '取消', type: 'warning'
-    })
-  } catch { return }
   busy.value = 'dns'
   actionError.value = ''
   try {

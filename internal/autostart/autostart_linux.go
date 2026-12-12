@@ -39,7 +39,7 @@ func platformEnable(targetExe string) error {
 	}
 	content := fmt.Sprintf(`[Desktop Entry]
 Type=Application
-Name=Beagle Signal Desktop
+Name=VerdantFlare Signal
 Exec="%s"
 Terminal=false
 X-GNOME-Autostart-enabled=true

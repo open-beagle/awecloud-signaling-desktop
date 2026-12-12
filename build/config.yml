@@ -3,9 +3,9 @@ version: '3'
 
 info:
   companyName: "AWECloud"
-  productName: "Signaling Desktop"
+  productName: "VerdantFlare Signal"
   productIdentifier: "com.awecloud.signaling.desktop"
-  description: "AWECloud Signaling Desktop"
+  description: "VerdantFlare Signal Desktop"
   copyright: "(c) 2025, AWECloud"
   version: "0.0.1"
 

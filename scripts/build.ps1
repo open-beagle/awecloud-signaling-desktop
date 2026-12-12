@@ -68,7 +68,7 @@ try {
 $OutputDir = "build\bin"
 
 Write-Host "========================================"
-Write-Host "AWECloud Signaling Desktop Builder"
+Write-Host "VerdantFlare Signal Desktop Builder"
 Write-Host "========================================"
 Write-Host ""
 Write-Host "Desktop Directory: $DesktopDir"
@@ -209,12 +209,12 @@ $WinresJson = @"
                 "info": {
                     "0409": {
                         "CompanyName": "AWECloud",
-                        "FileDescription": "AWECloud Signaling Desktop",
+                        "FileDescription": "VerdantFlare Signal",
                         "FileVersion": "$BuildVersion",
                         "InternalName": "awecloud-signaling-desktop",
                         "LegalCopyright": "Copyright (c) 2025 AWECloud. All rights reserved.",
                         "OriginalFilename": "awecloud-signaling-desktop.exe",
-                        "ProductName": "Signaling Desktop",
+                        "ProductName": "VerdantFlare Signal",
                         "ProductVersion": "$BuildVersion"
                     }
                 }

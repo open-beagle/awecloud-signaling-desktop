@@ -191,7 +191,7 @@
               />
             </div>
             <div class="setting-desc">
-              出差前开启后，系统重启登录时自动后台启动 Beagle Signal
+              出差前开启后，系统重启登录时自动后台启动 VerdantFlare Signal
               并恢复零信任隧道连接。
             </div>
           </div>

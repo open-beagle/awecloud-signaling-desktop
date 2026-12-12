@@ -16,7 +16,7 @@ func Print() {
 	log.Println(strings.Repeat("=", width))
 
 	// 应用名称（居中）
-	appName := "AWECloud Signaling Desktop"
+	appName := "VerdantFlare Signal"
 	printCentered(appName, width)
 
 	// 分隔线

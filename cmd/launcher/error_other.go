@@ -8,9 +8,9 @@ import (
 )
 
 func showStartupError(message string) {
-	fmt.Fprintln(os.Stderr, "Beagle Signal startup failed:", message)
+	fmt.Fprintln(os.Stderr, "VerdantFlare Signal startup failed:", message)
 }
 
 func showInitialInstallNotice(version string, size int64) {
-	fmt.Fprintf(os.Stderr, "Installing Beagle Signal Desktop %s (%.1f MiB)...\n", version, float64(size)/(1024*1024))
+	fmt.Fprintf(os.Stderr, "Installing VerdantFlare Signal %s (%.1f MiB)...\n", version, float64(size)/(1024*1024))
 }

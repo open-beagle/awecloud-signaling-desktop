@@ -4,10 +4,10 @@
     <div class="login-box">
       <div class="logo-container">
         <div class="logo-wrapper" :class="{ 'is-loading': isAutoLogging || logtoLoading }">
-          <img src="../assets/logo.png" alt="AWECloud Logo" class="logo" />
+          <img src="../assets/logo.png" alt="VerdantFlare Signal 图标" class="logo" />
         </div>
       </div>
-      <h1 class="title">Signaling Desktop</h1>
+      <h1 class="title">VerdantFlare Signal</h1>
       <p class="version">{{ appVersion }}</p>
       <p class="subtitle">{{ getSubtitle() }}</p>
 

@@ -789,9 +789,9 @@ func (a *App) reportLauncherServerHealthy() {
 
 func (a *App) GetWindowTitle() string {
 	if appVersion.BuildNumber != "0" && appVersion.BuildNumber != "" {
-		return fmt.Sprintf("Signaling  %s (Build %s @ %s)", appVersion.Version, appVersion.BuildNumber, formatWindowBuildTime(appVersion.BuildTime))
+		return fmt.Sprintf("VerdantFlare Signal %s (Build %s @ %s)", appVersion.Version, appVersion.BuildNumber, formatWindowBuildTime(appVersion.BuildTime))
 	}
-	return fmt.Sprintf("Signaling  %s", appVersion.Version)
+	return fmt.Sprintf("VerdantFlare Signal %s", appVersion.Version)
 }
 
 func formatWindowBuildTime(value string) string {

@@ -45,7 +45,7 @@ func run() (runErr error) {
 			logger.Printf("Launcher failed: %v", runErr)
 		}
 	}()
-	logger.Printf("Beagle Signal Launcher starting from %s", paths.RootDir)
+	logger.Printf("VerdantFlare Signal Launcher starting from %s", paths.RootDir)
 
 	cfg, err := config.Load()
 	if err != nil {

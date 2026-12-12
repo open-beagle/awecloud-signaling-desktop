@@ -10,7 +10,6 @@ func TestMacOSResolverContentMatchesManagedFormat(t *testing.T) {
 		t.Fatalf("unexpected managed resolver content: %q", got)
 	}
 }
-
 func TestSafeManagedResolverNameRejectsShellAndPathSyntax(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -31,11 +30,5 @@ func TestSafeManagedResolverNameRejectsShellAndPathSyntax(t *testing.T) {
 		if got := safeManagedResolverName(tc.name); got != tc.want {
 			t.Errorf("safeManagedResolverName(%q) = %v, want %v", tc.name, got, tc.want)
 		}
-	}
-}
-
-func TestQuoteShellArgKeepsSingleQuoteInsideArgument(t *testing.T) {
-	if got, want := quoteShellArg("/etc/resolver/a'b"), "'/etc/resolver/a'\\''b'"; got != want {
-		t.Fatalf("quoteShellArg = %q, want %q", got, want)
 	}
 }

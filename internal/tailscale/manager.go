@@ -67,6 +67,7 @@ func NewManagerForServer(serverAddress string) *Manager {
 // Connect 连接隧道网络（tsnet 用户态模式）
 func (m *Manager) Connect(controlURL, authKey, hostname string) error {
 	log.Printf("[INFO] [Tunnel] 正在连接: %s (tsnet 用户态模式)", controlURL)
+	configureDERPProxyBypass()
 	netutil.EnsureProcessSafeResolverForTarget(controlURL)
 
 	// 初始化状态目录

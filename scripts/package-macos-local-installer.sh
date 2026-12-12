@@ -84,6 +84,23 @@ codesign --verify --strict "$HELPER"
 install -m 0644 "$PLIST_SOURCE" "$WORK_DIR/payload/Library/LaunchDaemons/com.open-beagle.signal-https-bridge.plist"
 plutil -lint "$WORK_DIR/payload/Library/LaunchDaemons/com.open-beagle.signal-https-bridge.plist"
 
+DNS_LABEL="com.open-beagle.signal-dns-helper"
+DNS_SOURCE="$APP/Contents/Resources/dns-helper/$DNS_LABEL"
+DNS_PLIST_SOURCE="$APP/Contents/Resources/dns-helper/$DNS_LABEL.plist"
+if [ ! -f "$DNS_SOURCE" ] || [ -L "$DNS_SOURCE" ] || [ ! -f "$DNS_PLIST_SOURCE" ] || [ -L "$DNS_PLIST_SOURCE" ]; then
+    echo "App bundle does not contain its DNS helper" >&2
+    exit 1
+fi
+cmp "$ROOT_DIR/packaging/macos/$DNS_LABEL.plist" "$DNS_PLIST_SOURCE"
+if [ "$(lipo -archs "$DNS_SOURCE")" != "$MACH_ARCH" ]; then
+    echo "DNS helper architecture does not match the requested package" >&2
+    exit 1
+fi
+codesign --verify --strict "$DNS_SOURCE"
+ditto "$DNS_SOURCE" "$WORK_DIR/payload/Library/PrivilegedHelperTools/$DNS_LABEL"
+install -m 0644 "$DNS_PLIST_SOURCE" "$WORK_DIR/payload/Library/LaunchDaemons/$DNS_LABEL.plist"
+plutil -lint "$WORK_DIR/payload/Library/LaunchDaemons/$DNS_LABEL.plist"
+
 RECOVERY_SOURCE="$ROOT_DIR/scripts/restore-macos-local-installer-backup.sh"
 RECOVERY_DIR="$WORK_DIR/payload/Library/Application Support/Signal Desktop/Recovery"
 if [ ! -f "$RECOVERY_SOURCE" ] || [ -L "$RECOVERY_SOURCE" ]; then
@@ -97,12 +114,15 @@ install -m 0755 "$RECOVERY_SOURCE" "$RECOVERY_DIR/restore-macos-local-installer-
 mkdir -p "$(dirname "$OUTPUT")"
 pkgbuild \
     --root "$WORK_DIR/payload" \
+    --component-plist "$ROOT_DIR/packaging/macos/signal-desktop-components.plist" \
     --scripts "$ROOT_DIR/packaging/macos/pkg-scripts" \
     --identifier "com.open-beagle.signal-desktop.local-bridge" \
     --version "$PKG_VERSION" \
     --install-location / \
     --ownership recommended \
-    "$OUTPUT"
+    "$WORK_DIR/unsigned.pkg"
+bash scripts/test-macos-pkg-layout.sh "$WORK_DIR/unsigned.pkg"
+mv "$WORK_DIR/unsigned.pkg" "$OUTPUT"
 pkgutil --check-signature "$OUTPUT" || true
 shasum -a 256 "$APP_ZIP" "$OUTPUT"
 echo "Local-only unsigned installer: $OUTPUT"

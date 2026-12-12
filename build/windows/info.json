@@ -6,9 +6,9 @@
     "0000": {
       "ProductVersion": "{{.Info.ProductVersion}}",
       "CompanyName": "北京比格大数据有限公司",
-      "FileDescription": "Signaling Desktop",
+      "FileDescription": "VerdantFlare Signal",
       "LegalCopyright": "Copyright © 2025 北京比格大数据有限公司. All rights reserved.",
-      "ProductName": "Signaling Desktop",
+      "ProductName": "VerdantFlare Signal",
       "Comments": "北京比格大数据有限公司 信令桌面客户端"
     }
   }

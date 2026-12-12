@@ -100,9 +100,9 @@ func main() {
 	winOpts := application.WindowsOptions{
 		DisableQuitOnLastWindowClosed: true,
 	}
-	windowTitle := "awecloud-signaling"
+	windowTitle := "VerdantFlare Signal"
 	if customAppDir := strings.TrimSpace(os.Getenv("SIGNAL_DESKTOP_APP_DIR")); customAppDir != "" {
-		windowTitle = "awecloud-signaling [Staging]"
+		windowTitle = "VerdantFlare Signal [Staging]"
 		if absAppDir, absErr := filepath.Abs(customAppDir); absErr == nil {
 			webviewDir := filepath.Join(absAppDir, "webview2")
 			if mkErr := os.MkdirAll(webviewDir, 0700); mkErr == nil {
@@ -114,7 +114,7 @@ func main() {
 	// 创建 Wails v3 应用
 	mainApp := application.New(application.Options{
 		Name:        "awecloud-signaling",
-		Description: "AWECloud Signaling Desktop Client",
+		Description: "VerdantFlare Signal Desktop Client",
 		Icon:        tray.IconPng,
 		Services: []application.Service{
 			application.NewService(app),

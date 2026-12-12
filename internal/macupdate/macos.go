@@ -26,6 +26,7 @@ const appExecutable = AppPath + "/Contents/MacOS/awecloud-signaling-desktop"
 const coordinatorExecutable = AppPath + "/Contents/Resources/signal-mac-updater"
 const installerApp = "/System/Library/CoreServices/Installer.app"
 const helperPath = "/Library/PrivilegedHelperTools/com.open-beagle.signal-https-bridge"
+const dnsHelperPath = "/Library/PrivilegedHelperTools/com.open-beagle.signal-dns-helper"
 const internalTeam = "INTERNAL"
 const unsignedTeam = "UNSIGNED"
 const internalReceipt = "com.open-beagle.signal-desktop.local-bridge"
@@ -234,6 +235,31 @@ func VerifyInstalled(version, team string) error {
 	}
 	if output, err = exec.Command("/bin/launchctl", "print", "system/com.open-beagle.signal-https-bridge").CombinedOutput(); err != nil {
 		return fmt.Errorf("HTTPS helper is not registered: %s: %w", output, err)
+	}
+	// Pre-DNS-helper releases must remain verifiable for cancellation/rollback.
+	// The APP signature check above covers the presence of this bundled resource
+	// for releases that carry it.
+	if _, statErr := os.Stat(AppPath + "/Contents/Resources/dns-helper/com.open-beagle.signal-dns-helper"); os.IsNotExist(statErr) {
+		return nil
+	} else if statErr != nil {
+		return statErr
+	}
+	output, err = exec.Command("/usr/bin/codesign", "--verify", "--strict", dnsHelperPath).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("installed DNS helper signature invalid: %s: %w", output, err)
+	}
+	if team == internalTeam || team == unsignedTeam {
+		if err := verifyAdHocCode(dnsHelperPath); err != nil {
+			return err
+		}
+	} else {
+		output, err = exec.Command("/usr/bin/codesign", "-dv", "--verbose=4", dnsHelperPath).CombinedOutput()
+		if err != nil || !strings.Contains(string(output), "TeamIdentifier="+team) {
+			return errors.New("installed DNS helper identity differs from current Apple team")
+		}
+	}
+	if output, err = exec.Command("/bin/launchctl", "print", "system/com.open-beagle.signal-dns-helper").CombinedOutput(); err != nil {
+		return fmt.Errorf("DNS helper is not registered: %s: %w", output, err)
 	}
 	return nil
 }

@@ -4,8 +4,12 @@ set -euo pipefail
 LABEL="com.open-beagle.signal-https-bridge"
 TARGET="/Library/PrivilegedHelperTools/$LABEL"
 PLIST="/Library/LaunchDaemons/$LABEL.plist"
+DNS_LABEL="com.open-beagle.signal-dns-helper"
+DNS_TARGET="/Library/PrivilegedHelperTools/$DNS_LABEL"
+DNS_PLIST="/Library/LaunchDaemons/$DNS_LABEL.plist"
 APP="/Applications/Signal Desktop.app"
 BRIDGE_RESOURCES="$APP/Contents/Resources/https-bridge"
+DNS_RESOURCES="$APP/Contents/Resources/dns-helper"
 PRODUCT_DIR="/Library/Application Support/Signal Desktop"
 RECOVERY_DIR="$PRODUCT_DIR/Recovery"
 RECOVERY="$RECOVERY_DIR/restore-macos-local-installer-backup.sh"
@@ -13,7 +17,10 @@ RECOVERY="$RECOVERY_DIR/restore-macos-local-installer-backup.sh"
 chown root:wheel "$TARGET" "$PLIST"
 chmod 0755 "$TARGET"
 chmod 0644 "$PLIST"
-for dir in "$APP" "$APP/Contents" "$APP/Contents/Resources" "$BRIDGE_RESOURCES"; do
+chown root:wheel "$DNS_TARGET" "$DNS_PLIST"
+chmod 0755 "$DNS_TARGET"
+chmod 0644 "$DNS_PLIST"
+for dir in "$APP" "$APP/Contents" "$APP/Contents/Resources" "$BRIDGE_RESOURCES" "$DNS_RESOURCES"; do
     if [ -L "$dir" ] || [ ! -d "$dir" ]; then
         echo "Unexpected App bundle path during installation." >&2
         exit 1
@@ -21,7 +28,7 @@ for dir in "$APP" "$APP/Contents" "$APP/Contents/Resources" "$BRIDGE_RESOURCES";
     chown root:wheel "$dir"
     chmod 0755 "$dir"
 done
-for file in "$APP/Contents/MacOS/awecloud-signaling-desktop" "$APP/Contents/Resources/signal-mac-updater" "$BRIDGE_RESOURCES/$LABEL" "$BRIDGE_RESOURCES/$LABEL.plist" "$BRIDGE_RESOURCES/repair-https-bridge.sh"; do
+for file in "$APP/Contents/MacOS/awecloud-signaling-desktop" "$APP/Contents/Resources/signal-mac-updater" "$BRIDGE_RESOURCES/$LABEL" "$BRIDGE_RESOURCES/$LABEL.plist" "$BRIDGE_RESOURCES/repair-https-bridge.sh" "$DNS_RESOURCES/$DNS_LABEL" "$DNS_RESOURCES/$DNS_LABEL.plist"; do
     if [ -L "$file" ] || [ ! -f "$file" ]; then
         echo "Unexpected App resource path during installation." >&2
         exit 1
@@ -30,6 +37,8 @@ for file in "$APP/Contents/MacOS/awecloud-signaling-desktop" "$APP/Contents/Reso
 done
 chmod 0755 "$APP/Contents/MacOS/awecloud-signaling-desktop" "$APP/Contents/Resources/signal-mac-updater" "$BRIDGE_RESOURCES/$LABEL" "$BRIDGE_RESOURCES/repair-https-bridge.sh"
 chmod 0644 "$BRIDGE_RESOURCES/$LABEL.plist"
+chmod 0755 "$DNS_RESOURCES/$DNS_LABEL"
+chmod 0644 "$DNS_RESOURCES/$DNS_LABEL.plist"
 codesign --verify --deep --strict "$APP"
 install -d -o root -g wheel -m 0755 "$PRODUCT_DIR" "$RECOVERY_DIR"
 chown root:wheel "$RECOVERY"
@@ -37,6 +46,9 @@ chmod 0755 "$RECOVERY"
 bash -n "$RECOVERY"
 codesign --verify --strict "$TARGET"
 plutil -lint "$PLIST"
+codesign --verify --strict "$DNS_TARGET"
+plutil -lint "$DNS_PLIST"
 . "$(dirname "$0")/activate-https-bridge"
-activate_https_bridge "$LABEL" "$PLIST"
-echo "Signal HTTPS helper installed; Desktop runs as an ordinary user."
+activate_installed_service "$LABEL" "$PLIST"
+activate_installed_service "$DNS_LABEL" "$DNS_PLIST"
+echo "Signal HTTPS and DNS helpers installed; Desktop runs as an ordinary user."

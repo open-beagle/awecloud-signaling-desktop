@@ -4,6 +4,9 @@ set -euo pipefail
 LABEL="com.open-beagle.signal-https-bridge"
 TARGET="/Library/PrivilegedHelperTools/$LABEL"
 PLIST="/Library/LaunchDaemons/$LABEL.plist"
+DNS_LABEL="com.open-beagle.signal-dns-helper"
+DNS_TARGET="/Library/PrivilegedHelperTools/$DNS_LABEL"
+DNS_PLIST="/Library/LaunchDaemons/$DNS_LABEL.plist"
 APP="/Applications/Signal Desktop.app"
 BACKUP_PARENT="/Library/Application Support/Signal Desktop"
 BACKUP_ROOT="$BACKUP_PARENT/Installer Backups"
@@ -83,6 +86,14 @@ if [ -e "$PLIST" ] || [ -L "$PLIST" ] || [ -e "$TARGET" ] || [ -L "$TARGET" ]; t
         exit 1
     fi
 fi
+if [ -e "$DNS_PLIST" ] || [ -L "$DNS_PLIST" ] || [ -e "$DNS_TARGET" ] || [ -L "$DNS_TARGET" ]; then
+    if ! secure_file "$DNS_PLIST" || ! secure_file "$DNS_TARGET" ||
+       [ "$(/usr/libexec/PlistBuddy -c 'Print :Label' "$DNS_PLIST" 2>/dev/null || true)" != "$DNS_LABEL" ] ||
+       [ "$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:0' "$DNS_PLIST" 2>/dev/null || true)" != "$DNS_TARGET" ]; then
+        echo "Incomplete or unsafe DNS helper installation; refusing to overwrite." >&2
+        exit 1
+    fi
+fi
 if [ ! -e "$PLIST" ] && /usr/bin/nc -z -G 1 127.0.0.1 443 >/dev/null 2>&1; then
     echo "Local HTTPS port 443 is already in use by another service." >&2
     exit 1
@@ -90,7 +101,7 @@ fi
 
 # Installer packages are not transactional. Keep the previous product files
 # before the payload replaces them; user configuration is stored elsewhere.
-if [ -e "$APP" ] || [ -e "$PLIST" ]; then
+if [ -e "$APP" ] || [ -e "$PLIST" ] || [ -e "$DNS_PLIST" ]; then
     install -d -o root -g wheel -m 0700 "$BACKUP_ROOT"
     BACKUP_DIR="$(mktemp -d "$BACKUP_ROOT/preinstall.XXXXXXXX")"
     chmod 0700 "$BACKUP_DIR"
@@ -103,6 +114,12 @@ if [ -e "$APP" ] || [ -e "$PLIST" ]; then
         ditto "$PLIST" "$BACKUP_DIR/$LABEL.plist"
         codesign --verify --strict "$BACKUP_DIR/$LABEL"
         plutil -lint "$BACKUP_DIR/$LABEL.plist"
+    fi
+    if [ -e "$DNS_PLIST" ]; then
+        ditto "$DNS_TARGET" "$BACKUP_DIR/$DNS_LABEL"
+        ditto "$DNS_PLIST" "$BACKUP_DIR/$DNS_LABEL.plist"
+        codesign --verify --strict "$BACKUP_DIR/$DNS_LABEL"
+        plutil -lint "$BACKUP_DIR/$DNS_LABEL.plist"
     fi
     echo "Previous Signal Desktop files backed up under $BACKUP_DIR"
 fi

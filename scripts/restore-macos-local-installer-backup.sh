@@ -4,9 +4,12 @@
 set -euo pipefail
 
 LABEL="com.open-beagle.signal-https-bridge"
+DNS_LABEL="com.open-beagle.signal-dns-helper"
 APP="/Applications/Signal Desktop.app"
 TARGET="/Library/PrivilegedHelperTools/$LABEL"
 PLIST="/Library/LaunchDaemons/$LABEL.plist"
+DNS_TARGET="/Library/PrivilegedHelperTools/$DNS_LABEL"
+DNS_PLIST="/Library/LaunchDaemons/$DNS_LABEL.plist"
 BACKUP_PARENT="/Library/Application Support/Signal Desktop"
 BACKUP_ROOT="$BACKUP_PARENT/Installer Backups"
 
@@ -40,6 +43,8 @@ done
 BACKUP_APP="$BACKUP_DIR/Signal Desktop.app"
 BACKUP_TARGET="$BACKUP_DIR/$LABEL"
 BACKUP_PLIST="$BACKUP_DIR/$LABEL.plist"
+BACKUP_DNS_TARGET="$BACKUP_DIR/$DNS_LABEL"
+BACKUP_DNS_PLIST="$BACKUP_DIR/$DNS_LABEL.plist"
 
 app_id() { /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist" 2>/dev/null || true; }
 plist_value() { /usr/libexec/PlistBuddy -c "Print $2" "$1" 2>/dev/null || true; }
@@ -68,12 +73,29 @@ check_helper() {
     codesign --verify --strict "$binary"
     plutil -lint "$plist" >/dev/null
 }
+check_dns_helper() {
+    local binary="$1" plist="$2"
+    if [ -L "$binary" ] || [ -L "$plist" ] || [ ! -f "$binary" ] || [ ! -f "$plist" ]; then
+        echo "Incomplete or symlinked DNS helper pair." >&2
+        exit 1
+    fi
+    if [ "$(plist_value "$plist" :Label)" != "$DNS_LABEL" ] ||
+       [ "$(plist_value "$plist" :ProgramArguments:0)" != "$DNS_TARGET" ]; then
+        echo "Unexpected DNS helper service configuration." >&2
+        exit 1
+    fi
+    codesign --verify --strict "$binary"
+    plutil -lint "$plist" >/dev/null
+}
 
 if [ -e "$BACKUP_APP" ] || [ -L "$BACKUP_APP" ]; then
     check_app "$BACKUP_APP"
 fi
 if [ -e "$BACKUP_TARGET" ] || [ -L "$BACKUP_TARGET" ] || [ -e "$BACKUP_PLIST" ] || [ -L "$BACKUP_PLIST" ]; then
     check_helper "$BACKUP_TARGET" "$BACKUP_PLIST"
+fi
+if [ -e "$BACKUP_DNS_TARGET" ] || [ -L "$BACKUP_DNS_TARGET" ] || [ -e "$BACKUP_DNS_PLIST" ] || [ -L "$BACKUP_DNS_PLIST" ]; then
+    check_dns_helper "$BACKUP_DNS_TARGET" "$BACKUP_DNS_PLIST"
 fi
 if [ ! -e "$BACKUP_APP" ] && [ ! -e "$BACKUP_PLIST" ]; then
     echo "Selected backup has no previous product files." >&2
@@ -85,6 +107,9 @@ fi
 if [ -e "$TARGET" ] || [ -L "$TARGET" ] || [ -e "$PLIST" ] || [ -L "$PLIST" ]; then
     check_helper "$TARGET" "$PLIST"
 fi
+if [ -e "$DNS_TARGET" ] || [ -L "$DNS_TARGET" ] || [ -e "$DNS_PLIST" ] || [ -L "$DNS_PLIST" ]; then
+    check_dns_helper "$DNS_TARGET" "$DNS_PLIST"
+fi
 if pgrep -f '^/Applications/Signal Desktop.app/Contents/MacOS/awecloud-signaling-desktop$' >/dev/null; then
     echo "Quit Signal Desktop before restoring its previous version." >&2
     exit 1
@@ -92,6 +117,7 @@ fi
 
 echo "Validated product backup: $BACKUP_NAME"
 echo "Previous app: $([ -e "$BACKUP_APP" ] && echo yes || echo no); previous helper: $([ -e "$BACKUP_PLIST" ] && echo yes || echo no)"
+echo "Previous DNS helper: $([ -e "$BACKUP_DNS_PLIST" ] && echo yes || echo no)"
 if [ "$MODE" = "--check" ]; then
     exit 0
 fi
@@ -107,9 +133,14 @@ trap on_error ERR
 if launchctl print "system/$LABEL" >/dev/null 2>&1; then
     launchctl bootout "system/$LABEL"
 fi
+if launchctl print "system/$DNS_LABEL" >/dev/null 2>&1; then
+    launchctl bootout "system/$DNS_LABEL"
+fi
 if [ -e "$APP" ]; then mv "$APP" "$QUARANTINE/Signal Desktop.app"; fi
 if [ -e "$TARGET" ]; then mv "$TARGET" "$QUARANTINE/$LABEL"; fi
 if [ -e "$PLIST" ]; then mv "$PLIST" "$QUARANTINE/$LABEL.plist"; fi
+if [ -e "$DNS_TARGET" ]; then mv "$DNS_TARGET" "$QUARANTINE/$DNS_LABEL"; fi
+if [ -e "$DNS_PLIST" ]; then mv "$DNS_PLIST" "$QUARANTINE/$DNS_LABEL.plist"; fi
 
 if [ -e "$BACKUP_APP" ]; then
     ditto "$BACKUP_APP" "$APP"
@@ -121,6 +152,13 @@ if [ -e "$BACKUP_PLIST" ]; then
     check_helper "$TARGET" "$PLIST"
     launchctl bootstrap system "$PLIST"
     launchctl print "system/$LABEL" >/dev/null
+fi
+if [ -e "$BACKUP_DNS_PLIST" ]; then
+    install -o root -g wheel -m 0755 "$BACKUP_DNS_TARGET" "$DNS_TARGET"
+    install -o root -g wheel -m 0644 "$BACKUP_DNS_PLIST" "$DNS_PLIST"
+    check_dns_helper "$DNS_TARGET" "$DNS_PLIST"
+    launchctl bootstrap system "$DNS_PLIST"
+    launchctl print "system/$DNS_LABEL" >/dev/null
 fi
 trap - ERR
 echo "Previous product files restored. Replaced candidate files retained at $QUARANTINE."

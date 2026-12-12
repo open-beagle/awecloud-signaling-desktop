@@ -2,7 +2,7 @@
   <el-dialog
     v-model="dialogVisible"
     class="update-dialog"
-    :title="`更新到 Beagle Signal ${formatVersion(targetDisplayVersion || targetVersion)}`"
+    :title="`更新到 VerdantFlare Signal ${formatVersion(targetDisplayVersion || targetVersion)}`"
     width="560px"
     :close-on-click-modal="!required && !handingOff"
     :close-on-press-escape="!required && !handingOff"

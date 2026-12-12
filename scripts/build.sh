@@ -83,7 +83,7 @@ PLATFORMS="${PLATFORMS:-windows/amd64}"  # 默认仅构建 Windows amd64
 OUTPUT_DIR="./build/bin"
 
 echo -e "${GREEN}========================================${NC}"
-echo -e "${GREEN}AWECloud Signaling Desktop Builder${NC}"
+echo -e "${GREEN}VerdantFlare Signal Desktop Builder${NC}"
 echo -e "${GREEN}========================================${NC}"
 echo ""
 echo "Version:      ${BUILD_VERSION}"
@@ -195,12 +195,12 @@ EOF
                 "info": {
                     "0409": {
                         "CompanyName": "AWECloud",
-                        "FileDescription": "AWECloud Signaling Desktop",
+                        "FileDescription": "VerdantFlare Signal",
                         "FileVersion": "${BUILD_VERSION}",
                         "InternalName": "awecloud-signaling-desktop",
                         "LegalCopyright": "Copyright © 2025 AWECloud. All rights reserved.",
                         "OriginalFilename": "awecloud-signaling-desktop.exe",
-                        "ProductName": "Signaling Desktop",
+                        "ProductName": "VerdantFlare Signal",
                         "ProductVersion": "${BUILD_VERSION}"
                     }
                 }
@@ -401,7 +401,9 @@ for PLATFORM in "${PLATFORM_ARRAY[@]}"; do
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleName</key>
-    <string>Signal Desktop</string>
+    <string>VerdantFlare Signal</string>
+    <key>CFBundleDisplayName</key>
+    <string>VerdantFlare Signal</string>
     <key>CFBundleExecutable</key>
     <string>awecloud-signaling-desktop</string>
     <key>CFBundleIdentifier</key>
@@ -439,6 +441,12 @@ EOF
             codesign --force --sign - "${BRIDGE_RESOURCES}/com.open-beagle.signal-https-bridge"
             cp "./packaging/macos/com.open-beagle.signal-https-bridge.plist" "${BRIDGE_RESOURCES}/com.open-beagle.signal-https-bridge.plist"
             install -m 0755 "./packaging/macos/repair-https-bridge.sh" "${BRIDGE_RESOURCES}/repair-https-bridge.sh"
+
+            DNS_RESOURCES="${OUTPUT_DIR}/${APP_BUNDLE_NAME}/Contents/Resources/dns-helper"
+            mkdir -p "${DNS_RESOURCES}"
+            go build -trimpath -ldflags "-w -s" -o "${DNS_RESOURCES}/com.open-beagle.signal-dns-helper" ./cmd/dnshelper
+            codesign --force --sign - "${DNS_RESOURCES}/com.open-beagle.signal-dns-helper"
+            cp "./packaging/macos/com.open-beagle.signal-dns-helper.plist" "${DNS_RESOURCES}/com.open-beagle.signal-dns-helper.plist"
 
             MAC_UPDATER="${OUTPUT_DIR}/${APP_BUNDLE_NAME}/Contents/Resources/signal-mac-updater"
             go build -trimpath -ldflags "-w -s -X github.com/open-beagle/awecloud-signaling-desktop/internal/version.InternalDevBuild=${INTERNAL_DEV_BUILD}" -o "${MAC_UPDATER}" ./cmd/macupdater
